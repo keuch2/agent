@@ -77,7 +77,9 @@ npm run types:check && npm run check
 
 https://agent.codexpy.com, en el VPS 200.58.105.211 (Ferozo, SSH 5221). Código en `/home/codexpy/agent-app`, docroot `/home/codexpy/public_html/agent`, workers con systemd `agent-horizon`, secretos en `/root/.agent-secrets`. El bundle se compila en la Mac (el servidor no tiene Node). Datos de acceso en `.deploy.env` (no versionado).
 
-Primera puesta del portal (además del despliegue habitual):
+Desplegar: `bash bin/deploy.sh` (compila, sube con rsync sin tocar `.env`, `storage` ni `vendor`, migra, corre RoleSeeder, cachea y reinicia Horizon; `composer install` solo si cambió `composer.lock`).
+
+Primera puesta del portal (hecha el 2026-11-22; queda como referencia):
 
 1. En la base `agentes` del servidor: aplicar `deploy/agentes-schema.sql` del proyecto n8n (agrega `contactos` y `eventos`) y crear el rol `portal_lector` (instrucciones al final de ese archivo).
 2. En el `.env` del portal: `AGENTES_DB_*` con ese rol, y `APP_NAME="Portal de agentes"`.
