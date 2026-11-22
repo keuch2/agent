@@ -1,7 +1,6 @@
 <?php
 
 use App\Domain\Audit\Models\AuditLog;
-use App\Domain\Billing\Models\Plan;
 use App\Domain\Tenancy\Enums\TenantRole;
 use App\Domain\Tenancy\Enums\TenantStatus;
 use App\Domain\Tenancy\Models\Tenant;
@@ -33,7 +32,6 @@ it('sends superadmins from the tenant panel to the platform panel', function () 
 
 it('creates a tenant with its first administrator', function () {
     Notification::fake();
-    $plan = Plan::query()->where('slug', 'profesional')->firstOrFail();
 
     $this->actingAs(superadmin())
         ->post(route('admin.tenants.store'), [
@@ -41,7 +39,7 @@ it('creates a tenant with its first administrator', function () {
             'legal_name' => 'Comercial Asunción S.A.',
             'ruc' => '80012345-6',
             'timezone' => 'America/Asuncion',
-            'plan_id' => $plan->id,
+            'business_hours' => ['days' => [1, 2, 3, 4, 5, 6], 'start' => '08:00', 'end' => '17:30'],
             'admin_name' => 'Ana Benítez',
             'admin_email' => 'Ana@Comercial.com.py',
         ])
@@ -54,7 +52,7 @@ it('creates a tenant with its first administrator', function () {
     setPermissionsTeamId($tenant->id);
 
     expect($tenant->status)->toBe(TenantStatus::Onboarding)
-        ->and($tenant->plan_id)->toBe($plan->id)
+        ->and($tenant->settings['business_hours'])->toEqual(['days' => [1, 2, 3, 4, 5, 6], 'start' => '08:00', 'end' => '17:30'])
         ->and($admin->tenant_id)->toBe($tenant->id)
         ->and($admin->hasRole(TenantRole::Admin->value))->toBeTrue()
         ->and(AuditLog::on(TenantContext::ADMIN_CONNECTION)->where('action', 'tenant.created')->value('tenant_id'))->toBe($tenant->id);
@@ -70,11 +68,11 @@ it('validates the RUC format and unique admin email', function () {
             'name' => 'X',
             'ruc' => '123',
             'timezone' => 'America/Asuncion',
-            'plan_id' => Plan::query()->value('id'),
+            'business_hours' => ['days' => [1], 'start' => '09:00', 'end' => '08:00'],
             'admin_name' => 'Y',
             'admin_email' => strtoupper($existing->email),
         ])
-        ->assertSessionHasErrors(['ruc', 'admin_email']);
+        ->assertSessionHasErrors(['ruc', 'admin_email', 'business_hours.end']);
 });
 
 it('updates a tenant status and records who changed it', function () {
@@ -85,7 +83,7 @@ it('updates a tenant status and records who changed it', function () {
         ->put(route('admin.tenants.update', $tenant), [
             'name' => $tenant->name,
             'timezone' => 'America/Asuncion',
-            'plan_id' => $tenant->plan_id,
+            'business_hours' => ['days' => [1, 2, 3, 4, 5], 'start' => '09:00', 'end' => '18:00'],
             'status' => 'active',
         ])
         ->assertSessionHasNoErrors();

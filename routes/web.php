@@ -1,41 +1,36 @@
 <?php
 
-use App\Http\Controllers\Admin\ChannelController;
+use App\Http\Controllers\Admin\AgentController;
 use App\Http\Controllers\Admin\MailSettingsController;
-use App\Http\Controllers\Admin\PlanController;
 use App\Http\Controllers\Admin\SupportModeController;
 use App\Http\Controllers\Admin\TenantController;
+use App\Http\Controllers\Portal\ActionController;
+use App\Http\Controllers\Portal\ConversationController;
+use App\Http\Controllers\Portal\DashboardController;
 use App\Http\Controllers\Tenant\UserController;
-use App\Http\Controllers\Tenant\WhatsAppChannelController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', fn () => to_route('dashboard'))->name('home');
 
+// Client portal: what the tenant's n8n agents did, limited by AgentAccess.
 Route::middleware(['auth', 'tenant'])->group(function () {
-    Route::inertia('dashboard', 'dashboard')->name('dashboard');
+    Route::get('dashboard', DashboardController::class)->name('dashboard');
+
+    Route::get('conversations', [ConversationController::class, 'index'])->name('conversations.index');
+    Route::get('conversations/export', [ConversationController::class, 'export'])->name('conversations.export');
+    Route::get('conversations/{conversation}', [ConversationController::class, 'show'])->whereNumber('conversation')->name('conversations.show');
+
+    Route::get('actions', [ActionController::class, 'index'])->name('actions.index');
+    Route::get('actions/export', [ActionController::class, 'export'])->name('actions.export');
 
     Route::resource('users', UserController::class)->only(['index', 'store', 'update', 'destroy']);
-
-    Route::middleware('can:channels.manage')->prefix('channels/whatsapp')->name('channels.whatsapp.')->controller(WhatsAppChannelController::class)->group(function () {
-        Route::get('/', 'edit')->name('edit');
-        Route::put('/', 'update')->name('update');
-        Route::post('verify', 'verify')->name('verify');
-        Route::delete('/', 'destroy')->name('destroy');
-    });
+    Route::put('users/{user}/agents', [UserController::class, 'agents'])->name('users.agents');
 });
 
 Route::middleware(['auth', 'superadmin'])->prefix('admin')->name('admin.')->group(function () {
     Route::get('/', fn () => to_route('admin.tenants.index'))->name('home');
     Route::resource('tenants', TenantController::class)->except(['show', 'destroy']);
-    Route::resource('plans', PlanController::class)->only(['index', 'edit', 'update']);
-
-    Route::get('channels', [ChannelController::class, 'index'])->name('channels.index');
-    Route::prefix('tenants/{tenant}/whatsapp')->name('channels.whatsapp.')->controller(ChannelController::class)->group(function () {
-        Route::get('/', 'edit')->name('edit');
-        Route::put('/', 'update')->name('update');
-        Route::post('verify', 'verify')->name('verify');
-        Route::delete('/', 'destroy')->name('destroy');
-    });
+    Route::resource('agents', AgentController::class)->except(['show', 'destroy']);
 
     Route::post('tenants/{tenant}/support', [SupportModeController::class, 'store'])->name('support.store');
     Route::delete('support', [SupportModeController::class, 'destroy'])->name('support.destroy');

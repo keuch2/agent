@@ -1,10 +1,13 @@
 <?php
 
+use App\Domain\Agents\Models\Agent;
+use App\Domain\Agents\Models\AgentAssignment;
 use App\Domain\Audit\Models\AuditLog;
 use App\Domain\Tenancy\Enums\TenantRole;
 use App\Domain\Tenancy\Models\Tenant;
 use App\Domain\Tenancy\TenantContext;
 use App\Models\User;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 pest()->extend(TestCase::class)->in('Feature');
@@ -38,4 +41,75 @@ function asTenant(Tenant $tenant, callable $callback): mixed
 function auditLogFor(Tenant $tenant, string $action = 'test.event'): AuditLog
 {
     return asTenant($tenant, fn () => AuditLog::query()->create(['action' => $action]));
+}
+
+/**
+ * Agent of a tenant with one Meta phone number ID.
+ */
+function agentFor(Tenant $tenant, string $phoneNumberId, string $name = 'Agente Ventas'): Agent
+{
+    return Agent::factory()->for($tenant)->withNumber($phoneNumberId)->create(['name' => $name]);
+}
+
+/**
+ * Viewer of a tenant with access to the given agents (all abilities unless overridden).
+ *
+ * @param  list<Agent>  $agents
+ * @param  array<string, bool>  $abilities
+ */
+function viewerOf(Tenant $tenant, array $agents, array $abilities = []): User
+{
+    $user = tenantUser($tenant, TenantRole::Viewer);
+
+    foreach ($agents as $agent) {
+        (new AgentAssignment)->setConnection(TenantContext::ADMIN_CONNECTION)->forceFill([
+            'tenant_id' => $tenant->id,
+            'agent_id' => $agent->id,
+            'user_id' => $user->id,
+            'can_view_conversations' => true,
+            'can_view_actions' => true,
+            'can_view_stats' => true,
+            'can_view_full_phone' => true,
+            'can_export' => true,
+            ...$abilities,
+        ])->save();
+    }
+
+    return $user;
+}
+
+/**
+ * A message in the n8n agent memory (as the Postgres Chat Memory node stores it).
+ */
+function n8nMessage(string $phoneNumberId, string $telefono, string $type, string $text, ?string $at = null): int
+{
+    return (int) DB::connection('agentes')->table('n8n_chat_histories')->insertGetId([
+        'session_id' => "{$phoneNumberId}:{$telefono}",
+        'message' => json_encode(['type' => $type, 'content' => $text, 'additional_kwargs' => [], 'response_metadata' => []]),
+        'creado' => $at ?? now()->toIso8601String(),
+    ]);
+}
+
+/**
+ * @param  array<string, mixed>  $data
+ */
+function n8nEvent(string $phoneNumberId, string $telefono, string $type, array $data = [], ?string $at = null): void
+{
+    DB::connection('agentes')->table('eventos')->insert([
+        'workflow_id' => 'AgenteTest',
+        'phone_number_id' => $phoneNumberId,
+        'telefono' => $telefono,
+        'tipo' => $type,
+        'datos' => json_encode($data),
+        'creado' => $at ?? now()->toIso8601String(),
+    ]);
+}
+
+function n8nContact(string $phoneNumberId, string $telefono, string $name): void
+{
+    DB::connection('agentes')->table('contactos')->insert([
+        'phone_number_id' => $phoneNumberId,
+        'telefono' => $telefono,
+        'nombre' => $name,
+    ]);
 }

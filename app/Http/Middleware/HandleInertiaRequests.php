@@ -2,7 +2,8 @@
 
 namespace App\Http\Middleware;
 
-use App\Domain\Tenancy\Enums\TenantPermission;
+use App\Domain\Agents\AgentAccess;
+use App\Domain\Agents\Enums\AgentAbility;
 use App\Domain\Tenancy\Models\Tenant;
 use App\Domain\Tenancy\Support\SupportMode;
 use App\Models\User;
@@ -48,10 +49,25 @@ class HandleInertiaRequests extends Middleware
                 + ['two_factor_enabled' => $user->hasConfirmedTwoFactor()],
             'tenant' => $tenant instanceof Tenant ? $tenant->only(['id', 'name']) : null,
             'support' => $user->is_superadmin ? app(SupportMode::class)->current($request) : null,
-            'can' => [
-                'manageUsers' => $user->can('viewAny', User::class),
-                'manageChannels' => $user->can(TenantPermission::ManageChannels->value),
-            ],
+            'can' => $tenant instanceof Tenant ? $this->portalAbilities($user) : [],
+        ];
+    }
+
+    /**
+     * Sections of the portal the user can open: at least one agent with each
+     * ability. Only on tenant routes, where the tenant context is active.
+     *
+     * @return array<string, bool>
+     */
+    private function portalAbilities(User $user): array
+    {
+        $access = app(AgentAccess::class);
+
+        return [
+            'manageUsers' => $user->can('viewAny', User::class),
+            'viewStats' => $access->grantsWith($user, AgentAbility::ViewStats)->isNotEmpty(),
+            'viewConversations' => $access->grantsWith($user, AgentAbility::ViewConversations)->isNotEmpty(),
+            'viewActions' => $access->grantsWith($user, AgentAbility::ViewActions)->isNotEmpty(),
         ];
     }
 

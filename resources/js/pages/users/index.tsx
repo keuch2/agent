@@ -1,11 +1,12 @@
 import { Form, Head, router } from '@inertiajs/react';
-import { Pencil, Plus, ShieldCheck, Trash2 } from 'lucide-react';
+import { Bot, Pencil, Plus, ShieldCheck, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import UserController from '@/actions/App/Http/Controllers/Tenant/UserController';
 import Heading from '@/components/heading';
 import InputError from '@/components/input-error';
 import { NativeSelect } from '@/components/native-select';
 import { Badge } from '@/components/ui/badge';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Button } from '@/components/ui/button';
 import {
     Dialog,
@@ -27,9 +28,157 @@ type TenantUser = {
     role_label: string | null;
     two_factor: boolean;
     is_current: boolean;
+    agents: Assignment[];
 };
 
+type Ability =
+    | 'can_view_conversations'
+    | 'can_view_actions'
+    | 'can_view_stats'
+    | 'can_view_full_phone'
+    | 'can_export';
+
+type Assignment = { agent_id: number } & Record<Ability, boolean>;
+
 type Option = { value: string; label: string };
+
+const DEFAULT_ABILITIES: Record<Ability, boolean> = {
+    can_view_conversations: true,
+    can_view_actions: true,
+    can_view_stats: true,
+    can_view_full_phone: false,
+    can_export: false,
+};
+
+function AgentsDialog({
+    user,
+    agents,
+    abilities,
+    onClose,
+}: {
+    user: TenantUser | null;
+    agents: { id: number; name: string }[];
+    abilities: { value: Ability; label: string }[];
+    onClose: () => void;
+}) {
+    const [rows, setRows] = useState<Assignment[]>(user?.agents ?? []);
+    const [processing, setProcessing] = useState(false);
+
+    const toggleAgent = (agentId: number, on: boolean) =>
+        setRows((current) =>
+            on
+                ? [...current, { agent_id: agentId, ...DEFAULT_ABILITIES }]
+                : current.filter((row) => row.agent_id !== agentId),
+        );
+
+    const toggleAbility = (agentId: number, ability: Ability, on: boolean) =>
+        setRows((current) =>
+            current.map((row) =>
+                row.agent_id === agentId ? { ...row, [ability]: on } : row,
+            ),
+        );
+
+    const save = () => {
+        if (!user) {
+            return;
+        }
+
+        router.put(
+            UserController.agents.url(user.id),
+            { agents: rows },
+            {
+                preserveScroll: true,
+                onStart: () => setProcessing(true),
+                onFinish: () => setProcessing(false),
+                onSuccess: onClose,
+            },
+        );
+    };
+
+    return (
+        <Dialog
+            open={user !== null}
+            onOpenChange={(value) => !value && onClose()}
+        >
+            <DialogContent className="sm:max-w-2xl">
+                <DialogHeader>
+                    <DialogTitle>Agentes de {user?.name}</DialogTitle>
+                    <DialogDescription>
+                        Elegí qué agentes puede ver y qué información de cada
+                        uno.
+                    </DialogDescription>
+                </DialogHeader>
+                {agents.length === 0 ? (
+                    <p className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
+                        Tu empresa todavía no tiene agentes registrados.
+                    </p>
+                ) : (
+                    <ul className="max-h-[60vh] divide-y overflow-y-auto rounded-lg border">
+                        {agents.map((agent) => {
+                            const row = rows.find(
+                                (r) => r.agent_id === agent.id,
+                            );
+
+                            return (
+                                <li key={agent.id} className="space-y-3 p-3">
+                                    <label className="flex items-center gap-2 font-medium">
+                                        <Checkbox
+                                            checked={row !== undefined}
+                                            onCheckedChange={(value) =>
+                                                toggleAgent(
+                                                    agent.id,
+                                                    value === true,
+                                                )
+                                            }
+                                        />
+                                        {agent.name}
+                                    </label>
+                                    {row && (
+                                        <div className="flex flex-wrap gap-x-4 gap-y-2 pl-6">
+                                            {abilities.map((ability) => (
+                                                <label
+                                                    key={ability.value}
+                                                    className="flex items-center gap-1.5 text-sm"
+                                                >
+                                                    <Checkbox
+                                                        checked={
+                                                            row[ability.value]
+                                                        }
+                                                        onCheckedChange={(
+                                                            value,
+                                                        ) =>
+                                                            toggleAbility(
+                                                                agent.id,
+                                                                ability.value,
+                                                                value === true,
+                                                            )
+                                                        }
+                                                    />
+                                                    {ability.label}
+                                                </label>
+                                            ))}
+                                        </div>
+                                    )}
+                                </li>
+                            );
+                        })}
+                    </ul>
+                )}
+                <DialogFooter>
+                    <Button type="button" variant="outline" onClick={onClose}>
+                        Cancelar
+                    </Button>
+                    <Button
+                        onClick={save}
+                        disabled={processing || agents.length === 0}
+                    >
+                        Guardar accesos
+                    </Button>
+                </DialogFooter>
+            </DialogContent>
+        </Dialog>
+    );
+}
 
 function UserDialog({
     user,
@@ -94,7 +243,7 @@ function UserDialog({
                                 <NativeSelect
                                     id="role"
                                     name="role"
-                                    defaultValue={user?.role ?? 'advisor'}
+                                    defaultValue={user?.role ?? 'viewer'}
                                     options={roles}
                                     disabled={user?.is_current}
                                 />
@@ -130,11 +279,16 @@ function UserDialog({
 export default function UsersIndex({
     users,
     roles,
+    agents,
+    abilities,
 }: {
     users: TenantUser[];
     roles: Option[];
+    agents: { id: number; name: string }[];
+    abilities: { value: Ability; label: string }[];
 }) {
     const [editing, setEditing] = useState<TenantUser | null>(null);
+    const [granting, setGranting] = useState<TenantUser | null>(null);
     const [open, setOpen] = useState(false);
 
     const openDialog = (user: TenantUser | null) => {
@@ -159,7 +313,7 @@ export default function UsersIndex({
                 <div className="flex flex-wrap items-start justify-between gap-4">
                     <Heading
                         title="Usuarios"
-                        description="Personas de tu equipo con acceso al panel"
+                        description="Personas de tu equipo con acceso al portal. Los administradores ven todos los agentes; a los lectores les elegís cuáles."
                     />
                     <Button onClick={() => openDialog(null)}>
                         <Plus /> Nuevo usuario
@@ -194,7 +348,25 @@ export default function UsersIndex({
                             <Badge variant="secondary">
                                 {user.role_label ?? 'Sin rol'}
                             </Badge>
+                            {user.role === 'viewer' && (
+                                <Badge variant="outline">
+                                    {user.agents.length === 1
+                                        ? '1 agente'
+                                        : `${user.agents.length} agentes`}
+                                </Badge>
+                            )}
                             <div className="flex gap-1">
+                                {user.role === 'viewer' && (
+                                    <Button
+                                        variant="ghost"
+                                        size="icon"
+                                        onClick={() => setGranting(user)}
+                                        aria-label={`Agentes de ${user.name}`}
+                                        title="Agentes que puede ver"
+                                    >
+                                        <Bot />
+                                    </Button>
+                                )}
                                 <Button
                                     variant="ghost"
                                     size="icon"
@@ -218,6 +390,14 @@ export default function UsersIndex({
                     ))}
                 </ul>
             </div>
+
+            <AgentsDialog
+                key={granting?.id ?? 'none'}
+                user={granting}
+                agents={agents}
+                abilities={abilities}
+                onClose={() => setGranting(null)}
+            />
 
             <UserDialog
                 user={editing}

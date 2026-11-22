@@ -29,8 +29,8 @@ class DatabaseSeeder extends Seeder
                 'name' => "Admin {$name}",
                 'email' => "admin@{$slug}.test",
             ]);
-            User::factory()->for($tenant)->withRole(TenantRole::Advisor)->create([
-                'email' => "asesor@{$slug}.test",
+            User::factory()->for($tenant)->withRole(TenantRole::Viewer)->create([
+                'email' => "lector@{$slug}.test",
             ]);
         }
     }

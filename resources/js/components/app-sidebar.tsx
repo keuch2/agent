@@ -1,10 +1,11 @@
 import { Link, usePage } from '@inertiajs/react';
 import {
+    Bot,
     Building2,
-    CreditCard,
     LayoutGrid,
+    ListChecks,
     Mail,
-    MessageCircle,
+    MessagesSquare,
     Users,
 } from 'lucide-react';
 import AppLogo from '@/components/app-logo';
@@ -20,11 +21,11 @@ import {
     SidebarMenuItem,
 } from '@/components/ui/sidebar';
 import { dashboard } from '@/routes';
-import { index as channelsIndex } from '@/routes/admin/channels';
-import { index as plansIndex } from '@/routes/admin/plans';
+import { index as actionsIndex } from '@/routes/actions';
+import { index as agentsIndex } from '@/routes/admin/agents';
 import { edit as mailSettings } from '@/routes/admin/settings/mail';
 import { index as tenantsIndex } from '@/routes/admin/tenants';
-import { edit as whatsappEdit } from '@/routes/channels/whatsapp';
+import { index as conversationsIndex } from '@/routes/conversations';
 import { index as usersIndex } from '@/routes/users';
 import type { Auth, NavItem } from '@/types';
 
@@ -39,12 +40,7 @@ function navigation(auth: Auth): {
             home: tenantsIndex(),
             items: [
                 { title: 'Empresas', href: tenantsIndex(), icon: Building2 },
-                { title: 'Planes', href: plansIndex(), icon: CreditCard },
-                {
-                    title: 'Canales',
-                    href: channelsIndex(),
-                    icon: MessageCircle,
-                },
+                { title: 'Agentes', href: agentsIndex(), icon: Bot },
                 { title: 'Correo', href: mailSettings(), icon: Mail },
             ],
         };
@@ -54,16 +50,24 @@ function navigation(auth: Auth): {
         { title: 'Inicio', href: dashboard(), icon: LayoutGrid },
     ];
 
-    if (auth.can.manageUsers) {
-        items.push({ title: 'Usuarios', href: usersIndex(), icon: Users });
+    if (auth.can.viewConversations) {
+        items.push({
+            title: 'Conversaciones',
+            href: conversationsIndex(),
+            icon: MessagesSquare,
+        });
     }
 
-    if (auth.can.manageChannels) {
+    if (auth.can.viewActions) {
         items.push({
-            title: 'WhatsApp',
-            href: whatsappEdit(),
-            icon: MessageCircle,
+            title: 'Acciones',
+            href: actionsIndex(),
+            icon: ListChecks,
         });
+    }
+
+    if (auth.can.manageUsers) {
+        items.push({ title: 'Usuarios', href: usersIndex(), icon: Users });
     }
 
     return { label: auth.tenant?.name ?? 'Empresa', home: dashboard(), items };

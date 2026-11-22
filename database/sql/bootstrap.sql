@@ -18,7 +18,6 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = :'db')\gexec
 
 \connect :db
 
-CREATE EXTENSION IF NOT EXISTS vector;
 ALTER SCHEMA public OWNER TO agente_owner;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 GRANT USAGE ON SCHEMA public TO agente_app, agente_admin;

@@ -1,12 +1,15 @@
-import { Form, Head } from '@inertiajs/react';
+import { Form, Head, Link } from '@inertiajs/react';
+import { Users } from 'lucide-react';
 import TenantController from '@/actions/App/Http/Controllers/Admin/TenantController';
 import Heading from '@/components/heading';
 import InputError from '@/components/input-error';
 import { NativeSelect } from '@/components/native-select';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Separator } from '@/components/ui/separator';
+import { store as startSupport } from '@/routes/admin/support';
 import { index } from '@/routes/admin/tenants';
 
 type Tenant = {
@@ -15,13 +18,25 @@ type Tenant = {
     legal_name: string | null;
     ruc: string | null;
     timezone: string;
-    plan_id: number;
     status: string;
+    business_hours: BusinessHours;
 };
+
+type BusinessHours = { days: number[]; start: string; end: string };
+
+const WEEKDAYS = [
+    'Lunes',
+    'Martes',
+    'Miércoles',
+    'Jueves',
+    'Viernes',
+    'Sábado',
+    'Domingo',
+];
 
 type Props = {
     tenant?: Tenant;
-    plans: { id: number; name: string; monthly_price_usd: string }[];
+    defaultBusinessHours: BusinessHours;
     statuses: { value: string; label: string }[];
     timezones: string[];
 };
@@ -51,11 +66,12 @@ function Field({
 
 export default function TenantForm({
     tenant,
-    plans,
+    defaultBusinessHours,
     statuses,
     timezones,
 }: Props) {
     const editing = tenant !== undefined;
+    const hours = tenant?.business_hours ?? defaultBusinessHours;
     const action = editing
         ? TenantController.update.form(tenant.id)
         : TenantController.store.form();
@@ -68,7 +84,7 @@ export default function TenantForm({
                     title={editing ? tenant.name : 'Nueva empresa'}
                     description={
                         editing
-                            ? 'Datos de la empresa, plan y estado'
+                            ? 'Datos de la empresa, horario de atención y estado'
                             : 'Al guardar, el administrador recibe un correo para definir su contraseña'
                     }
                 />
@@ -131,23 +147,6 @@ export default function TenantForm({
                                         }))}
                                     />
                                 </Field>
-                                <Field
-                                    id="plan_id"
-                                    label="Plan"
-                                    error={errors.plan_id}
-                                >
-                                    <NativeSelect
-                                        id="plan_id"
-                                        name="plan_id"
-                                        defaultValue={tenant?.plan_id ?? ''}
-                                        placeholder="Elegí un plan"
-                                        required
-                                        options={plans.map((plan) => ({
-                                            value: plan.id,
-                                            label: `${plan.name} · USD ${Number(plan.monthly_price_usd).toLocaleString('es-PY')}/mes`,
-                                        }))}
-                                    />
-                                </Field>
                                 {editing && (
                                     <Field
                                         id="status"
@@ -162,6 +161,63 @@ export default function TenantForm({
                                         />
                                     </Field>
                                 )}
+                            </div>
+
+                            <Separator />
+                            <Heading
+                                variant="small"
+                                title="Horario de atención del equipo"
+                                description="Se usa para medir cuántos mensajes llegan fuera de horario"
+                            />
+                            <div className="space-y-4">
+                                <div className="flex flex-wrap gap-x-4 gap-y-2">
+                                    {WEEKDAYS.map((day, i) => (
+                                        <label
+                                            key={day}
+                                            className="flex items-center gap-1.5 text-sm"
+                                        >
+                                            <Checkbox
+                                                name="business_hours[days][]"
+                                                value={String(i + 1)}
+                                                defaultChecked={hours.days.includes(
+                                                    i + 1,
+                                                )}
+                                            />
+                                            {day}
+                                        </label>
+                                    ))}
+                                </div>
+                                <div className="grid max-w-sm grid-cols-2 gap-4">
+                                    <Field
+                                        id="bh_start"
+                                        label="Desde"
+                                        error={errors['business_hours.start']}
+                                    >
+                                        <Input
+                                            id="bh_start"
+                                            name="business_hours[start]"
+                                            type="time"
+                                            defaultValue={hours.start}
+                                            required
+                                        />
+                                    </Field>
+                                    <Field
+                                        id="bh_end"
+                                        label="Hasta"
+                                        error={errors['business_hours.end']}
+                                    >
+                                        <Input
+                                            id="bh_end"
+                                            name="business_hours[end]"
+                                            type="time"
+                                            defaultValue={hours.end}
+                                            required
+                                        />
+                                    </Field>
+                                </div>
+                                <InputError
+                                    message={errors['business_hours.days']}
+                                />
                             </div>
 
                             {!editing && (
@@ -202,9 +258,24 @@ export default function TenantForm({
                                 </>
                             )}
 
-                            <Button disabled={processing}>
-                                {editing ? 'Guardar cambios' : 'Crear empresa'}
-                            </Button>
+                            <div className="flex flex-wrap gap-2">
+                                <Button disabled={processing}>
+                                    {editing
+                                        ? 'Guardar cambios'
+                                        : 'Crear empresa'}
+                                </Button>
+                                {editing && (
+                                    <Button variant="outline" asChild>
+                                        <Link
+                                            href={startSupport(tenant.id)}
+                                            data={{ to: 'users' }}
+                                            as="button"
+                                        >
+                                            <Users /> Usuarios y accesos
+                                        </Link>
+                                    </Button>
+                                )}
+                            </div>
                         </>
                     )}
                 </Form>

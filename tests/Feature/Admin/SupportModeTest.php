@@ -48,7 +48,7 @@ it('creates users in the supported tenant and marks the audit as support', funct
     Notification::fake();
     $this->actingAs($this->superadmin)->post(route('admin.support.store', $this->tenant));
 
-    $this->post(route('users.store'), ['name' => 'Nuevo', 'email' => 'nuevo@demo.test', 'role' => 'advisor'])->assertSessionHasNoErrors();
+    $this->post(route('users.store'), ['name' => 'Nuevo', 'email' => 'nuevo@demo.test', 'role' => 'viewer'])->assertSessionHasNoErrors();
 
     expect(User::query()->where('email', 'nuevo@demo.test')->value('tenant_id'))->toBe($this->tenant->id)
         ->and(platformAudit('user.created')->support_mode)->toBeTrue();

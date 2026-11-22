@@ -1,0 +1,45 @@
+-- Copia del esquema de la base "agentes" de n8n (var/www/n8n/deploy/agentes-schema.sql)
+-- para los tests. Mantener sincronizada.
+
+CREATE TABLE IF NOT EXISTS pausas (
+    phone_number_id text        NOT NULL,  -- numero del agente (Meta Phone Number ID)
+    telefono        text        NOT NULL,  -- WhatsApp del cliente final
+    hasta           timestamptz NOT NULL,  -- el agente vuelve a responder despues de esta hora
+    motivo          text        NOT NULL DEFAULT 'derivacion',
+    aviso_enviado   boolean     NOT NULL DEFAULT false,  -- ya se le dijo que lo atiende una persona
+    creado          timestamptz NOT NULL DEFAULT now(),
+    actualizado     timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (phone_number_id, telefono)
+);
+
+CREATE INDEX IF NOT EXISTS pausas_hasta_idx ON pausas (hasta);
+
+CREATE TABLE IF NOT EXISTS n8n_chat_histories (
+    id         SERIAL PRIMARY KEY,
+    session_id VARCHAR(255) NOT NULL,  -- phone_number_id:telefono
+    message    JSONB NOT NULL          -- {type: human|ai, content: texto, ...}
+);
+ALTER TABLE n8n_chat_histories ADD COLUMN IF NOT EXISTS creado timestamptz DEFAULT now();
+CREATE INDEX IF NOT EXISTS n8n_chat_histories_session_idx ON n8n_chat_histories (session_id, id);
+
+CREATE TABLE IF NOT EXISTS contactos (
+    phone_number_id text        NOT NULL,  -- numero del agente
+    telefono        text        NOT NULL,  -- WhatsApp del cliente final
+    nombre          text,                  -- nombre de perfil en WhatsApp
+    primer_mensaje  timestamptz NOT NULL DEFAULT now(),
+    ultimo_mensaje  timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (phone_number_id, telefono)
+);
+
+CREATE TABLE IF NOT EXISTS eventos (
+    id              bigserial   PRIMARY KEY,
+    workflow_id     text        NOT NULL,  -- ID del workflow del agente en n8n
+    phone_number_id text        NOT NULL,
+    telefono        text        NOT NULL,
+    tipo            text        NOT NULL,
+    datos           jsonb       NOT NULL DEFAULT '{}',
+    creado          timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS eventos_numero_creado_idx ON eventos (phone_number_id, creado);
+CREATE INDEX IF NOT EXISTS eventos_contacto_idx ON eventos (phone_number_id, telefono);
+

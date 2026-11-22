@@ -6,12 +6,16 @@ use App\Domain\Tenancy\TenantContext;
 use Database\Seeders\ReferenceDataSeeder;
 use Illuminate\Foundation\Testing\DatabaseTruncation;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
+use Illuminate\Support\Facades\DB;
 use Laravel\Fortify\Features;
 
 /**
  * Feature tests run against PostgreSQL with Row Level Security active, using
  * the runtime and platform roles on separate connections. Transactions cannot
  * span both, so the database is truncated between tests instead of rolled back.
+ *
+ * The n8n "agentes" tables (tests/Fixtures/agentes-schema.sql) live in the
+ * same test database and are read through the `agentes` connection.
  */
 abstract class TestCase extends BaseTestCase
 {
@@ -21,7 +25,7 @@ abstract class TestCase extends BaseTestCase
     protected array $connectionsToTruncate = ['pgsql_owner'];
 
     /** Reference data seeded once by migrate:fresh. */
-    protected array $exceptTables = ['plans', 'roles', 'permissions', 'role_has_permissions'];
+    protected array $exceptTables = ['roles', 'permissions', 'role_has_permissions'];
 
     /**
      * @return array<string, mixed>
@@ -33,6 +37,18 @@ abstract class TestCase extends BaseTestCase
             '--seed' => true,
             '--seeder' => ReferenceDataSeeder::class,
         ];
+    }
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        config(['database.connections.agentes' => config('database.connections.'.TenantContext::ADMIN_CONNECTION)]);
+        DB::purge('agentes');
+
+        if (! DB::connection('pgsql_owner')->getSchemaBuilder()->hasTable('eventos')) {
+            DB::connection('pgsql_owner')->unprepared((string) file_get_contents(__DIR__.'/Fixtures/agentes-schema.sql'));
+        }
     }
 
     protected function tearDown(): void

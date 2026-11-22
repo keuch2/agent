@@ -16,14 +16,14 @@ it('creates a user in the admin tenant and invites them by email', function () {
     Notification::fake();
 
     $this->actingAs($this->admin)
-        ->post(route('users.store'), ['name' => 'Luis Gómez', 'email' => 'luis@example.com', 'role' => 'advisor'])
+        ->post(route('users.store'), ['name' => 'Luis Gómez', 'email' => 'luis@example.com', 'role' => 'viewer'])
         ->assertSessionHasNoErrors();
 
     $user = User::query()->where('email', 'luis@example.com')->sole();
     setPermissionsTeamId($this->tenant->id);
 
     expect($user->tenant_id)->toBe($this->tenant->id)
-        ->and($user->hasRole(TenantRole::Advisor->value))->toBeTrue()
+        ->and($user->hasRole(TenantRole::Viewer->value))->toBeTrue()
         ->and(asTenant($this->tenant, fn () => AuditLog::query()->where('action', 'user.created')->count()))->toBe(1);
 
     Notification::assertSentTo($user, TenantUserInvitation::class, function (TenantUserInvitation $invitation) use ($user) {
@@ -35,28 +35,28 @@ it('creates a user in the admin tenant and invites them by email', function () {
 });
 
 it('changes the role of a user', function () {
-    $advisor = tenantUser($this->tenant, TenantRole::Advisor);
+    $advisor = tenantUser($this->tenant, TenantRole::Viewer);
 
     $this->actingAs($this->admin)
-        ->put(route('users.update', $advisor), ['name' => $advisor->name, 'email' => $advisor->email, 'role' => 'supervisor'])
+        ->put(route('users.update', $advisor), ['name' => $advisor->name, 'email' => $advisor->email, 'role' => 'tenant_admin'])
         ->assertSessionHasNoErrors();
 
     $log = asTenant($this->tenant, fn () => AuditLog::query()->where('action', 'user.updated')->sole());
 
-    expect($advisor->fresh()->load('roles')->tenantRole())->toBe(TenantRole::Supervisor)
-        ->and($log->new_values)->toBe(['role' => 'supervisor']);
+    expect($advisor->fresh()->load('roles')->tenantRole())->toBe(TenantRole::Admin)
+        ->and($log->new_values)->toBe(['role' => 'tenant_admin']);
 });
 
 it('does not let an admin demote or delete themselves', function () {
     $this->actingAs($this->admin)
-        ->put(route('users.update', $this->admin), ['name' => 'Yo', 'email' => $this->admin->email, 'role' => 'advisor'])
+        ->put(route('users.update', $this->admin), ['name' => 'Yo', 'email' => $this->admin->email, 'role' => 'viewer'])
         ->assertSessionHasErrors('role');
 
     $this->actingAs($this->admin)->delete(route('users.destroy', $this->admin))->assertForbidden();
 });
 
 it('soft deletes a user, who can no longer log in', function () {
-    $advisor = tenantUser($this->tenant, TenantRole::Advisor);
+    $advisor = tenantUser($this->tenant, TenantRole::Viewer);
 
     $this->actingAs($this->admin)->delete(route('users.destroy', $advisor))->assertRedirect();
 
@@ -64,9 +64,9 @@ it('soft deletes a user, who can no longer log in', function () {
         ->and(User::withTrashed()->find($advisor->id))->not->toBeNull();
 });
 
-it('forbids user management to advisors and supervisors', function (TenantRole $role) {
-    $user = tenantUser($this->tenant, $role);
+it('forbids user management to viewers', function () {
+    $user = tenantUser($this->tenant, TenantRole::Viewer);
 
     $this->actingAs($user)->get(route('users.index'))->assertForbidden();
     $this->actingAs($user)->post(route('users.store'), ['name' => 'X', 'email' => 'x@example.com', 'role' => 'tenant_admin'])->assertForbidden();
-})->with([TenantRole::Advisor, TenantRole::Supervisor]);
+});

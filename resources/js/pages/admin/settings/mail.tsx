@@ -131,7 +131,7 @@ export default function MailSettingsPage({
                                         name="from_name"
                                         defaultValue={
                                             settings?.from_name ??
-                                            'Agente IA de ATC'
+                                            'Portal de agentes'
                                         }
                                         required
                                     />

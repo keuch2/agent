@@ -2,9 +2,9 @@
 
 namespace Database\Factories;
 
-use App\Domain\Billing\Models\Plan;
 use App\Domain\Tenancy\Enums\TenantStatus;
 use App\Domain\Tenancy\Models\Tenant;
+use App\Domain\Tenancy\Support\BusinessHours;
 use App\Domain\Tenancy\TenantContext;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
@@ -31,7 +31,7 @@ class TenantFactory extends Factory
             'ruc' => fake()->unique()->numerify('800#####-#'),
             'timezone' => 'America/Asuncion',
             'status' => TenantStatus::Active,
-            'plan_id' => fn () => Plan::query()->where('slug', 'esencial')->value('id') ?? Plan::factory(),
+            'settings' => ['business_hours' => BusinessHours::DEFAULT],
         ];
     }
 

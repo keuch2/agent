@@ -18,7 +18,6 @@ return new class extends Migration
             $table->string('ruc', 20)->nullable()->unique();
             $table->string('timezone')->default('America/Asuncion');
             $table->string('status')->default('onboarding')->index();
-            $table->foreignId('plan_id')->constrained()->restrictOnDelete();
             $table->jsonb('settings')->default('{}');
             $table->timestamp('activated_at')->nullable();
             $table->timestamps();

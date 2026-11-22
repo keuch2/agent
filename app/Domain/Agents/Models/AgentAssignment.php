@@ -1,0 +1,55 @@
+<?php
+
+namespace App\Domain\Agents\Models;
+
+use App\Domain\Tenancy\Concerns\BelongsToTenant;
+use App\Models\User;
+use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\Pivot;
+
+/**
+ * What a viewer may see of one agent (table agent_user).
+ *
+ * @property int $id
+ * @property int $tenant_id
+ * @property int $agent_id
+ * @property int $user_id
+ * @property bool $can_view_conversations
+ * @property bool $can_view_actions
+ * @property bool $can_view_stats
+ * @property bool $can_view_full_phone
+ * @property bool $can_export
+ */
+#[Fillable(['tenant_id', 'agent_id', 'user_id', 'can_view_conversations', 'can_view_actions', 'can_view_stats', 'can_view_full_phone', 'can_export'])]
+class AgentAssignment extends Pivot
+{
+    use BelongsToTenant;
+
+    public const array PERMISSIONS = ['can_view_conversations', 'can_view_actions', 'can_view_stats', 'can_view_full_phone', 'can_export'];
+
+    protected $table = 'agent_user';
+
+    public $incrementing = true;
+
+    protected function casts(): array
+    {
+        return array_fill_keys(self::PERMISSIONS, 'boolean');
+    }
+
+    /**
+     * @return BelongsTo<Agent, $this>
+     */
+    public function agent(): BelongsTo
+    {
+        return $this->belongsTo(Agent::class);
+    }
+
+    /**
+     * @return BelongsTo<User, $this>
+     */
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(User::class);
+    }
+}

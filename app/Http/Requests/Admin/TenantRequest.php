@@ -24,6 +24,10 @@ class TenantRequest extends FormRequest
 
     protected function prepareForValidation(): void
     {
+        // Unchecked weekday boxes are not submitted at all.
+        $hours = (array) $this->input('business_hours', []);
+        $this->merge(['business_hours' => $hours + ['days' => []]]);
+
         if ($this->has('admin_email')) {
             $this->merge(['admin_email' => mb_strtolower(trim((string) $this->input('admin_email')))]);
         }
@@ -42,7 +46,11 @@ class TenantRequest extends FormRequest
             'legal_name' => ['nullable', 'string', 'max:200'],
             'ruc' => ['nullable', 'string', 'max:20', 'regex:/^\d{1,10}-\d$/', Rule::unique('tenants', 'ruc')->ignore($tenant)],
             'timezone' => ['required', 'timezone:all'],
-            'plan_id' => ['required', 'integer', Rule::exists('plans', 'id')->where('is_active', true)],
+            'business_hours' => ['required', 'array'],
+            'business_hours.days' => ['present', 'array'],
+            'business_hours.days.*' => ['integer', 'between:1,7', 'distinct'],
+            'business_hours.start' => ['required', 'date_format:H:i'],
+            'business_hours.end' => ['required', 'date_format:H:i', 'after:business_hours.start'],
             'status' => [$creating ? 'prohibited' : 'required', Rule::enum(TenantStatus::class)],
             'admin_name' => [$creating ? 'required' : 'prohibited', 'string', 'max:120'],
             'admin_email' => [$creating ? 'required' : 'prohibited', 'email', 'max:254', Rule::unique('users', 'email')->withoutTrashed()],
@@ -59,7 +67,8 @@ class TenantRequest extends FormRequest
             'legal_name' => 'razón social',
             'ruc' => 'RUC',
             'timezone' => 'zona horaria',
-            'plan_id' => 'plan',
+            'business_hours.start' => 'hora de apertura',
+            'business_hours.end' => 'hora de cierre',
             'status' => 'estado',
             'admin_name' => 'nombre del administrador',
             'admin_email' => 'correo del administrador',

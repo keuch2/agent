@@ -5,19 +5,22 @@ namespace App\Domain\Tenancy\Enums;
 /**
  * Roles inside a tenant (spatie/laravel-permission with teams = tenant_id).
  * The platform superadmin is the `users.is_superadmin` flag, not a role.
+ *
+ *  - Admin: manages the tenant's users and sees every agent of the tenant
+ *    with every data permission.
+ *  - Viewer: sees only the agents assigned to them, with the permissions set
+ *    on each assignment.
  */
 enum TenantRole: string
 {
     case Admin = 'tenant_admin';
-    case Supervisor = 'supervisor';
-    case Advisor = 'advisor';
+    case Viewer = 'viewer';
 
     public function label(): string
     {
         return match ($this) {
             self::Admin => 'Administrador',
-            self::Supervisor => 'Supervisor',
-            self::Advisor => 'Asesor',
+            self::Viewer => 'Lector',
         };
     }
 
@@ -28,16 +31,7 @@ enum TenantRole: string
     {
         return match ($this) {
             self::Admin => TenantPermission::cases(),
-            self::Supervisor => [
-                TenantPermission::ViewConversations,
-                TenantPermission::ReplyConversations,
-                TenantPermission::ViewAnalytics,
-                TenantPermission::ManageKnowledge,
-            ],
-            self::Advisor => [
-                TenantPermission::ViewConversations,
-                TenantPermission::ReplyConversations,
-            ],
+            self::Viewer => [],
         };
     }
 

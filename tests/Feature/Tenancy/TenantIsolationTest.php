@@ -28,7 +28,7 @@ it('lists only users of the own tenant', function () {
 
 it('cannot update a user of another tenant', function () {
     $this->actingAs($this->adminA)
-        ->put(route('users.update', $this->userB), ['name' => 'Hackeado', 'email' => 'x@example.com', 'role' => 'advisor'])
+        ->put(route('users.update', $this->userB), ['name' => 'Hackeado', 'email' => 'x@example.com', 'role' => 'viewer'])
         ->assertNotFound();
 
     expect($this->userB->fresh()->name)->not->toBe('Hackeado');
@@ -68,5 +68,5 @@ it('shows the own tenant name and not another one on the dashboard', function ()
 
 it('denies the platform panel to tenant users', function () {
     $this->actingAs($this->adminA)->get(route('admin.tenants.index'))->assertForbidden();
-    $this->actingAs($this->adminA)->get(route('admin.plans.index'))->assertForbidden();
+    $this->actingAs($this->adminA)->get(route('admin.agents.index'))->assertForbidden();
 });

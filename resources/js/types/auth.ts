@@ -15,7 +15,12 @@ export type Auth = {
     user: User;
     tenant: { id: number; name: string } | null;
     support: { id: number; name: string } | null;
-    can: { manageUsers?: boolean; manageChannels?: boolean };
+    can: {
+        manageUsers?: boolean;
+        viewStats?: boolean;
+        viewConversations?: boolean;
+        viewActions?: boolean;
+    };
 };
 
 export type TwoFactorSetupData = {

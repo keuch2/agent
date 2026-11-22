@@ -56,7 +56,7 @@ class MailSettingsController extends Controller
 
         try {
             Mail::mailer('platform')->raw(
-                'Si recibiste este correo, el SMTP del Agente IA de ATC funciona.',
+                'Si recibiste este correo, el SMTP del portal de agentes funciona.',
                 fn (Message $message) => $message->to($request->user()->email)->subject('Prueba de correo'),
             );
         } catch (TransportExceptionInterface $e) {

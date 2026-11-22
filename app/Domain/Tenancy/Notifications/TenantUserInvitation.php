@@ -32,9 +32,9 @@ class TenantUserInvitation extends Notification
         $minutes = config('auth.passwords.'.config('auth.defaults.passwords').'.expire');
 
         return (new MailMessage)
-            ->subject("Tu acceso al Agente IA de ATC de {$this->tenantName}")
+            ->subject("Tu acceso al portal de agentes de {$this->tenantName}")
             ->greeting("Hola, {$notifiable->name}")
-            ->line("Te dimos acceso al panel del Agente IA de ATC de {$this->tenantName}.")
+            ->line("Te dimos acceso al portal donde ves las conversaciones, acciones y estadísticas de los agentes de WhatsApp de {$this->tenantName}.")
             ->action('Definir mi contraseña', $url)
             ->line("El enlace vence en {$minutes} minutos. Si venció, entrá al panel y elegí «¿Olvidaste tu contraseña?».")
             ->salutation('Mister Co.');

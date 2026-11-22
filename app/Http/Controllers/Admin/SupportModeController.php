@@ -16,7 +16,8 @@ class SupportModeController extends Controller
         $support->start($request, $tenant);
         $audit->record('support.started', $tenant, tenantId: $tenant->id, supportMode: true);
 
-        return to_route('dashboard');
+        // "Usuarios y accesos" of the tenant form lands directly on the users page.
+        return to_route($request->input('to') === 'users' ? 'users.index' : 'dashboard');
     }
 
     public function destroy(Request $request, SupportMode $support, AuditLogger $audit): RedirectResponse

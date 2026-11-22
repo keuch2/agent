@@ -3,7 +3,6 @@ import { Plus } from 'lucide-react';
 import Heading from '@/components/heading';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { edit as whatsappEdit } from '@/routes/admin/channels/whatsapp';
 import { store as startSupport } from '@/routes/admin/support';
 import { create, edit, index } from '@/routes/admin/tenants';
 
@@ -13,7 +12,6 @@ type TenantRow = {
     ruc: string | null;
     status: 'onboarding' | 'active' | 'suspended';
     status_label: string;
-    plan: string;
     users_count: number;
     created_at: string;
 };
@@ -45,7 +43,7 @@ export default function TenantsIndex({
                 <div className="flex flex-wrap items-start justify-between gap-4">
                     <Heading
                         title="Empresas"
-                        description="Clientes activos y en activación del Agente IA de ATC"
+                        description="Clientes que ven la actividad de sus agentes en el portal"
                     />
                     <Button asChild>
                         <Link href={create()}>
@@ -69,9 +67,6 @@ export default function TenantsIndex({
                                     </th>
                                     <th className="px-4 py-3 font-medium">
                                         RUC
-                                    </th>
-                                    <th className="px-4 py-3 font-medium">
-                                        Plan
                                     </th>
                                     <th className="px-4 py-3 font-medium">
                                         Estado
@@ -105,9 +100,6 @@ export default function TenantsIndex({
                                             {tenant.ruc ?? '—'}
                                         </td>
                                         <td className="px-4 py-3">
-                                            {tenant.plan}
-                                        </td>
-                                        <td className="px-4 py-3">
                                             <Badge
                                                 variant={
                                                     statusVariant[tenant.status]
@@ -126,19 +118,6 @@ export default function TenantsIndex({
                                         </td>
                                         <td className="px-4 py-3">
                                             <div className="flex justify-end gap-2">
-                                                <Button
-                                                    variant="outline"
-                                                    size="sm"
-                                                    asChild
-                                                >
-                                                    <Link
-                                                        href={whatsappEdit(
-                                                            tenant.id,
-                                                        )}
-                                                    >
-                                                        WhatsApp
-                                                    </Link>
-                                                </Button>
                                                 <Button
                                                     variant="outline"
                                                     size="sm"
