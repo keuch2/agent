@@ -3,6 +3,7 @@ import { Plus } from 'lucide-react';
 import Heading from '@/components/heading';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { formatCredits } from '@/lib/format';
 import { store as startSupport } from '@/routes/admin/support';
 import { create, edit, index } from '@/routes/admin/tenants';
 
@@ -13,6 +14,7 @@ type TenantRow = {
     status: 'onboarding' | 'active' | 'suspended';
     status_label: string;
     users_count: number;
+    credits: { limit: number | null; used: number | null };
     created_at: string;
 };
 
@@ -74,6 +76,9 @@ export default function TenantsIndex({
                                     <th className="px-4 py-3 text-right font-medium">
                                         Usuarios
                                     </th>
+                                    <th className="px-4 py-3 text-right font-medium">
+                                        Créditos del mes
+                                    </th>
                                     <th className="px-4 py-3 font-medium">
                                         Alta
                                     </th>
@@ -110,6 +115,21 @@ export default function TenantsIndex({
                                         </td>
                                         <td className="px-4 py-3 text-right tabular-nums">
                                             {tenant.users_count}
+                                        </td>
+                                        <td className="px-4 py-3 text-right whitespace-nowrap tabular-nums">
+                                            {tenant.credits.used === null
+                                                ? '—'
+                                                : formatCredits(
+                                                      tenant.credits.used,
+                                                  )}
+                                            <span className="text-muted-foreground">
+                                                {' / '}
+                                                {tenant.credits.limit === null
+                                                    ? 'sin límite'
+                                                    : formatCredits(
+                                                          tenant.credits.limit,
+                                                      )}
+                                            </span>
                                         </td>
                                         <td className="px-4 py-3 text-muted-foreground">
                                             {new Date(

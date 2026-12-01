@@ -20,6 +20,7 @@ type Tenant = {
     timezone: string;
     status: string;
     business_hours: BusinessHours;
+    ai_credits_monthly: number | null;
 };
 
 type BusinessHours = { days: number[]; start: string; end: string };
@@ -218,6 +219,33 @@ export default function TenantForm({
                                 <InputError
                                     message={errors['business_hours.days']}
                                 />
+                            </div>
+
+                            <Separator />
+                            <Heading
+                                variant="small"
+                                title="Créditos de IA"
+                                description="Cupo mensual de uso de Claude para todos los agentes de la empresa. 1 crédito = US$ 0,01 de costo real. Se renueva el día 1 de cada mes; al agotarse, el agente deriva los mensajes a una persona."
+                            />
+                            <div className="max-w-xs">
+                                <Field
+                                    id="ai_credits_monthly"
+                                    label="Créditos de IA por mes"
+                                    error={errors.ai_credits_monthly}
+                                    hint="Vacío = sin límite"
+                                >
+                                    <Input
+                                        id="ai_credits_monthly"
+                                        name="ai_credits_monthly"
+                                        type="number"
+                                        min={0}
+                                        step={1}
+                                        inputMode="numeric"
+                                        defaultValue={
+                                            tenant?.ai_credits_monthly ?? ''
+                                        }
+                                    />
+                                </Field>
                             </div>
 
                             {!editing && (

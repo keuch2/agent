@@ -7,6 +7,8 @@ import {
     Bot,
 } from 'lucide-react';
 import Heading from '@/components/heading';
+import { CreditsCard } from '@/components/portal/credits-card';
+import type { Credits } from '@/components/portal/credits-card';
 import { EmptyState } from '@/components/portal/empty-state';
 import { FilterSelect } from '@/components/portal/filter-select';
 import { Button } from '@/components/ui/button';
@@ -38,7 +40,7 @@ type Day = {
 type BusinessHours = { days: number[]; start: string; end: string };
 
 type Props =
-    | { hasStats: false; hasAgents: boolean; days: number }
+    | { hasStats: false; hasAgents: boolean; days: number; credits: Credits }
     | {
           hasStats: true;
           hasAgents: true;
@@ -52,6 +54,7 @@ type Props =
           daily: Day[];
           heatmap: { weekday: number; hour: number; count: number }[];
           businessHours: BusinessHours;
+          credits: Credits;
       };
 
 const WEEKDAYS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
@@ -292,6 +295,7 @@ export default function Dashboard(props: Props) {
                         title={`Hola, ${firstName}`}
                         description={auth.tenant?.name}
                     />
+                    {props.hasAgents && <CreditsCard credits={props.credits} />}
                     <EmptyState
                         icon={props.hasAgents ? BarChart3 : Bot}
                         title={
@@ -384,6 +388,8 @@ export default function Dashboard(props: Props) {
                         )}
                     </div>
                 )}
+
+                <CreditsCard credits={props.credits} />
 
                 <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
                     <Kpi

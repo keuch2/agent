@@ -87,3 +87,8 @@ export function formatDuration(ms: number | null): string {
         ? `${seconds.toLocaleString('es-PY', { maximumFractionDigits: 1 })} s`
         : `${(seconds / 60).toLocaleString('es-PY', { maximumFractionDigits: 1 })} min`;
 }
+
+/** AI credits, with at most one decimal: "1.234,5". */
+export function formatCredits(value: number): string {
+    return value.toLocaleString('es-PY', { maximumFractionDigits: 1 });
+}
