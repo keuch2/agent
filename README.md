@@ -10,15 +10,17 @@ Laravel 13 · PHP 8.4 · React + TypeScript (Inertia) · PostgreSQL 16 · Redis.
 
 ```
 WhatsApp ──► n8n (un workflow por agente) ──escribe──► base "agentes"
-                                                     n8n_chat_histories, pausas, contactos, eventos
+                                                     n8n_chat_histories, pausas, contactos, eventos, consumos
                                                              ▲ solo lectura (rol portal_lector)
 Portal (este proyecto) ──lee─────────────────────────────────┘
+   └─escribe solo cupos_credito (cupo mensual de créditos de cada empresa)
    └─ base propia agente_atc: empresas, usuarios, agentes, accesos, auditoría
 ```
 
 - Un **agente** se registra en `/admin/agents` con el ID de su workflow en n8n y uno o más **Phone Number ID** de Meta. Sus datos se buscan en la base de n8n por esos números (`session_id` = `phone_number_id:telefono`). Al cambiar del número de prueba al definitivo se agrega el nuevo y se deja el viejo, así no se pierde historial.
 - **Derivaciones**: salen de la marca `##DERIVAR## <resumen>` que el agente escribe al final de su respuesta y la memoria de n8n guarda. Si se cambia esa marca en la plantilla de n8n, hay que cambiar `AgentData::HANDOVER_MARKER`.
 - **Eventos** (demora de respuesta, avisos por email y WhatsApp con su resultado, mensajes durante la pausa, mensajes que no son texto) y **contactos** (nombre de perfil) los registran los nodos `Registrar …` de la plantilla de n8n (`bin/parche-eventos.py` en el proyecto n8n).
+- **Créditos de IA**: cada empresa puede tener un cupo mensual ("Créditos de IA por mes" en `/admin/tenants`; vacío = sin límite; 1 crédito = US$0,01 de costo real de Claude; se renueva el día 1 en la zona horaria de la empresa). El portal lo copia a `cupos_credito` (una fila por Phone Number ID) con `SyncCreditQuota` al guardar la empresa o los números de un agente; es la **única tabla de n8n donde escribe**. El consumo lo calcula n8n en `consumos` (workflow "Consumo de IA"); el dashboard muestra consumidos / disponibles del mes, y al agotarse el agente deriva todo a una persona. Para reescribir todos los cupos: `php artisan agents:sync-credit-quotas`.
 - El esquema de la base `agentes` vive en `var/www/n8n/deploy/agentes-schema.sql`; `tests/Fixtures/agentes-schema.sql` es una copia para los tests: mantenerlas iguales.
 
 ## Desarrollo local (Homebrew)
@@ -86,3 +88,9 @@ Primera puesta del portal (hecha el 2026-11-22; queda como referencia):
 3. `php artisan migrate --database=pgsql_owner --force`: borra las tablas del antiguo canal de WhatsApp (`channels`, `contacts`, `conversations`, `messages`) y `plans`, y convierte los roles supervisor/asesor en Lector.
 4. `php artisan db:seed --class=RoleSeeder --database=pgsql_admin --force`.
 5. En `/admin/agents`, registrar cada agente de n8n con su workflow ID y Phone Number ID, y asignarlo a su empresa.
+
+Créditos de IA (una vez, antes del primer deploy con la función):
+
+1. En la base `agentes`: aplicar de nuevo `deploy/agentes-schema.sql` del proyecto n8n (crea `consumos`, `consumo_control` y `cupos_credito`) y, como superusuario, `GRANT INSERT, UPDATE, DELETE ON cupos_credito TO portal_lector;` (los `SELECT` ya los cubre el `ALTER DEFAULT PRIVILEGES`; si la tabla la creó otro rol, también `GRANT SELECT ON consumos, consumo_control, cupos_credito TO portal_lector;`).
+2. Desplegar el portal. No hay migraciones: el cupo vive en `tenants.settings`.
+3. `php artisan agents:sync-credit-quotas` en el servidor (con el `PHP_INI_SCAN_DIR` de siempre) para copiar los cupos existentes.
