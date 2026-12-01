@@ -51,6 +51,20 @@ find "$APP/public" -type d -exec chmod 755 {} +
 find "$APP/public" -type f -exec chmod 644 {} +
 chmod 711 "$APP"; chmod 750 "$APP/artisan"
 
+# El docroot de Ferozo es otra carpeta con un enlace por cada entrada de
+# public/ (menos index.php y .htaccess, que son propios del docroot). Crear
+# los enlaces que falten, por ejemplo al sumar public/images/.
+DOCROOT=/home/codexpy/public_html/agent
+for ENTRADA in "$APP"/public/*; do
+  NOMBRE="$(basename "$ENTRADA")"
+  case "$NOMBRE" in index.php|.htaccess) continue ;; esac
+  if [ ! -e "$DOCROOT/$NOMBRE" ]; then
+    ln -s "$ENTRADA" "$DOCROOT/$NOMBRE"
+    chown -h codexpy:codexpy "$DOCROOT/$NOMBRE"
+    echo "Enlace nuevo en el docroot: $NOMBRE"
+  fi
+done
+
 cd "$APP"
 art() { runuser -u codexpy -- env PHP_INI_SCAN_DIR="$PHP_INI_SCAN_DIR" "$PHP" artisan "$@"; }
 
