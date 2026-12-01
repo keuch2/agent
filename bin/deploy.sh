@@ -64,6 +64,8 @@ for ENTRADA in "$APP"/public/*; do
     echo "Enlace nuevo en el docroot: $NOMBRE"
   fi
 done
+# Y borrar los enlaces que apuntan a archivos que ya no estan en public/.
+find "$DOCROOT" -maxdepth 1 -xtype l -print -delete | sed 's/^/Enlace roto borrado: /'
 
 cd "$APP"
 art() { runuser -u codexpy -- env PHP_INI_SCAN_DIR="$PHP_INI_SCAN_DIR" "$PHP" artisan "$@"; }
