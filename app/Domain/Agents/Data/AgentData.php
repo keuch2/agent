@@ -323,6 +323,32 @@ final class AgentData
     }
 
     /**
+     * AI credits consumed in [from, to), per phone number ID (table consumos,
+     * written by n8n). Missing IDs consumed nothing.
+     *
+     * @param  list<string>  $phoneNumberIds
+     * @return array<string, float>
+     */
+    public function creditsUsed(array $phoneNumberIds, CarbonImmutable $from, CarbonImmutable $to): array
+    {
+        if ($phoneNumberIds === []) {
+            return [];
+        }
+
+        $used = [];
+        foreach ($this->db()->select('
+            SELECT phone_number_id AS pid, sum(creditos) AS creditos
+              FROM consumos
+             WHERE phone_number_id = ANY(CAST(? AS text[])) AND creado >= ? AND creado < ?
+             GROUP BY 1
+        ', [$this->pgArray($phoneNumberIds), $from->toIso8601String(), $to->toIso8601String()]) as $row) {
+            $used[(string) $row->pid] = (float) $row->creditos;
+        }
+
+        return $used;
+    }
+
+    /**
      * Messages of [from, to) for export, oldest first.
      *
      * @param  list<string>  $phoneNumberIds

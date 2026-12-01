@@ -43,3 +43,31 @@ CREATE TABLE IF NOT EXISTS eventos (
 CREATE INDEX IF NOT EXISTS eventos_numero_creado_idx ON eventos (phone_number_id, creado);
 CREATE INDEX IF NOT EXISTS eventos_contacto_idx ON eventos (phone_number_id, telefono);
 
+CREATE TABLE IF NOT EXISTS consumos (
+    execution_id    bigint        PRIMARY KEY,  -- ID de la ejecucion en n8n
+    workflow_id     text          NOT NULL,
+    phone_number_id text          NOT NULL,
+    telefono        text          NOT NULL,
+    modelo          text          NOT NULL,
+    tokens_entrada  integer       NOT NULL,
+    tokens_salida   integer       NOT NULL,
+    costo_usd       numeric(12,6) NOT NULL,
+    creditos        numeric(12,4) NOT NULL,     -- costo_usd / CREDITO_USD
+    creado          timestamptz   NOT NULL      -- inicio de la ejecucion
+);
+CREATE INDEX IF NOT EXISTS consumos_numero_creado_idx ON consumos (phone_number_id, creado);
+
+CREATE TABLE IF NOT EXISTS consumo_control (
+    id    integer     PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+    hasta timestamptz NOT NULL DEFAULT '-infinity'
+);
+INSERT INTO consumo_control (id) VALUES (1) ON CONFLICT DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS cupos_credito (
+    phone_number_id text        PRIMARY KEY,
+    cupo            text        NOT NULL,
+    creditos_mes    integer     NOT NULL CHECK (creditos_mes >= 0),
+    zona            text        NOT NULL DEFAULT 'America/Asuncion',
+    actualizado     timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS cupos_credito_cupo_idx ON cupos_credito (cupo);

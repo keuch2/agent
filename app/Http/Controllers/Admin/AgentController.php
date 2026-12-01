@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Domain\Agents\Actions\SyncCreditQuota;
 use App\Domain\Agents\Data\AgentData;
 use App\Domain\Agents\Enums\AgentStatus;
 use App\Domain\Agents\Models\Agent;
@@ -64,7 +65,7 @@ class AgentController extends Controller
         return Inertia::render('admin/agents/form', $this->formOptions());
     }
 
-    public function store(AgentRequest $request, AuditLogger $audit): RedirectResponse
+    public function store(AgentRequest $request, AuditLogger $audit, SyncCreditQuota $syncQuota): RedirectResponse
     {
         $agent = DB::transaction(function () use ($request): Agent {
             $agent = Agent::query()->create($request->safe()->only(['tenant_id', 'name', 'workflow_id', 'status']));
@@ -75,6 +76,7 @@ class AgentController extends Controller
 
         $audit->record('agent.created', $agent, new: $agent->only(['name', 'workflow_id', 'status']), tenantId: $agent->tenant_id);
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Agente registrado.']);
+        $this->syncQuota($syncQuota, $agent->tenant_id);
 
         return to_route('admin.agents.edit', $agent);
     }
@@ -92,8 +94,10 @@ class AgentController extends Controller
         ]);
     }
 
-    public function update(AgentRequest $request, Agent $agent, AuditLogger $audit): RedirectResponse
+    public function update(AgentRequest $request, Agent $agent, AuditLogger $audit, SyncCreditQuota $syncQuota): RedirectResponse
     {
+        $previousTenantId = $agent->tenant_id;
+
         DB::transaction(function () use ($request, $agent): void {
             $agent->fill($request->safe()->only(['tenant_id', 'name', 'workflow_id', 'status']));
 
@@ -108,8 +112,22 @@ class AgentController extends Controller
 
         $audit->recordChanges('agent.updated', $agent, tenantId: $agent->tenant_id);
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Agente actualizado.']);
+        $this->syncQuota($syncQuota, $previousTenantId, $agent->tenant_id);
 
         return back();
+    }
+
+    /**
+     * The agent's phone numbers carry the tenant's credit quota in n8n; moving
+     * a number or the agent changes whose quota it uses.
+     */
+    private function syncQuota(SyncCreditQuota $syncQuota, int ...$tenantIds): void
+    {
+        $tenants = Tenant::query()->whereIn('id', array_unique($tenantIds))->get()->all();
+
+        if (! $syncQuota->trySync(...$tenants)) {
+            Inertia::flash('toast', ['type' => 'warning', 'message' => SyncCreditQuota::FAILED_MESSAGE]);
+        }
     }
 
     /**

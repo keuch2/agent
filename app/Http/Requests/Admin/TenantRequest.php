@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Admin;
 
+use App\Domain\Agents\Support\CreditQuota;
 use App\Domain\Tenancy\Enums\TenantStatus;
 use App\Domain\Tenancy\Models\Tenant;
 use Illuminate\Contracts\Validation\ValidationRule;
@@ -51,6 +52,7 @@ class TenantRequest extends FormRequest
             'business_hours.days.*' => ['integer', 'between:1,7', 'distinct'],
             'business_hours.start' => ['required', 'date_format:H:i'],
             'business_hours.end' => ['required', 'date_format:H:i', 'after:business_hours.start'],
+            CreditQuota::SETTING => ['nullable', 'integer', 'min:0', 'max:100000000'],
             'status' => [$creating ? 'prohibited' : 'required', Rule::enum(TenantStatus::class)],
             'admin_name' => [$creating ? 'required' : 'prohibited', 'string', 'max:120'],
             'admin_email' => [$creating ? 'required' : 'prohibited', 'email', 'max:254', Rule::unique('users', 'email')->withoutTrashed()],
@@ -69,6 +71,7 @@ class TenantRequest extends FormRequest
             'timezone' => 'zona horaria',
             'business_hours.start' => 'hora de apertura',
             'business_hours.end' => 'hora de cierre',
+            CreditQuota::SETTING => 'créditos de IA por mes',
             'status' => 'estado',
             'admin_name' => 'nombre del administrador',
             'admin_email' => 'correo del administrador',

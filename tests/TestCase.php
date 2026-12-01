@@ -46,7 +46,7 @@ abstract class TestCase extends BaseTestCase
         config(['database.connections.agentes' => config('database.connections.'.TenantContext::ADMIN_CONNECTION)]);
         DB::purge('agentes');
 
-        if (! DB::connection('pgsql_owner')->getSchemaBuilder()->hasTable('eventos')) {
+        if (! DB::connection('pgsql_owner')->getSchemaBuilder()->hasTable('cupos_credito')) {
             DB::connection('pgsql_owner')->unprepared((string) file_get_contents(__DIR__.'/Fixtures/agentes-schema.sql'));
         }
     }

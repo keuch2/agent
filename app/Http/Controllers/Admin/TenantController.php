@@ -2,21 +2,28 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Domain\Agents\Actions\SyncCreditQuota;
+use App\Domain\Agents\Data\AgentData;
+use App\Domain\Agents\Models\AgentPhoneNumber;
+use App\Domain\Agents\Support\CreditQuota;
 use App\Domain\Audit\AuditLogger;
 use App\Domain\Tenancy\Actions\CreateTenant;
 use App\Domain\Tenancy\Enums\TenantStatus;
 use App\Domain\Tenancy\Models\Tenant;
 use App\Domain\Tenancy\Support\BusinessHours;
+use App\Domain\Tenancy\TenantContext;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\TenantRequest;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Log;
 use Inertia\Inertia;
 use Inertia\Response;
+use Throwable;
 
 class TenantController extends Controller
 {
-    public function index(): Response
+    public function index(AgentData $data): Response
     {
         Gate::authorize('viewAny', Tenant::class);
 
@@ -31,6 +38,7 @@ class TenantController extends Controller
                 'status' => $tenant->status->value,
                 'status_label' => $tenant->status->label(),
                 'users_count' => $tenant->users_count,
+                'credits' => ['limit' => CreditQuota::monthlyLimit($tenant), 'used' => $this->creditsUsed($data, $tenant)],
                 'created_at' => $tenant->created_at?->toIso8601String(),
             ]);
 
@@ -44,15 +52,16 @@ class TenantController extends Controller
         return Inertia::render('admin/tenants/form', $this->formOptions());
     }
 
-    public function store(TenantRequest $request, CreateTenant $createTenant): RedirectResponse
+    public function store(TenantRequest $request, CreateTenant $createTenant, SyncCreditQuota $syncQuota): RedirectResponse
     {
         $tenant = $createTenant->handle(
             $request->safe()->only(['name', 'legal_name', 'ruc', 'timezone'])
-                + ['settings' => ['business_hours' => $this->businessHours($request)]],
+                + ['settings' => ['business_hours' => $this->businessHours($request), CreditQuota::SETTING => $this->creditLimit($request)]],
             ['name' => $request->validated('admin_name'), 'email' => $request->validated('admin_email')],
         );
 
         Inertia::flash('toast', ['type' => 'success', 'message' => "Empresa creada. Enviamos el acceso a {$request->validated('admin_email')}."]);
+        $this->syncQuota($syncQuota, $tenant);
 
         return to_route('admin.tenants.edit', $tenant);
     }
@@ -66,18 +75,26 @@ class TenantController extends Controller
             'tenant' => $tenant->only(['id', 'name', 'legal_name', 'ruc', 'timezone']) + [
                 'status' => $tenant->status->value,
                 'business_hours' => BusinessHours::forTenant($tenant)->toArray(),
+                CreditQuota::SETTING => CreditQuota::monthlyLimit($tenant),
             ],
         ]);
     }
 
-    public function update(TenantRequest $request, Tenant $tenant, AuditLogger $audit): RedirectResponse
+    public function update(TenantRequest $request, Tenant $tenant, AuditLogger $audit, SyncCreditQuota $syncQuota): RedirectResponse
     {
-        $tenant->fill($request->safe()->except('business_hours'));
+        $tenant->fill($request->safe()->except(['business_hours', CreditQuota::SETTING]));
         $hours = $this->businessHours($request);
+        $limit = $this->creditLimit($request);
 
-        // jsonb reorders keys: only touch settings when the hours really change.
+        // jsonb reorders keys: only touch settings when a value really changes.
         if ($hours != BusinessHours::forTenant($tenant)->toArray()) {
             $tenant->settings = ['business_hours' => $hours] + $tenant->settings;
+        }
+
+        $quotaChanged = $limit !== CreditQuota::monthlyLimit($tenant) || $tenant->isDirty('timezone');
+
+        if ($limit !== CreditQuota::monthlyLimit($tenant)) {
+            $tenant->settings = [CreditQuota::SETTING => $limit] + $tenant->settings;
         }
 
         if ($tenant->isDirty('status') && $tenant->status === TenantStatus::Active) {
@@ -89,7 +106,42 @@ class TenantController extends Controller
 
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Empresa actualizada.']);
 
+        if ($quotaChanged) {
+            $this->syncQuota($syncQuota, $tenant);
+        }
+
         return back();
+    }
+
+    private function creditLimit(TenantRequest $request): ?int
+    {
+        $value = $request->validated(CreditQuota::SETTING);
+
+        return $value === null ? null : (int) $value;
+    }
+
+    private function syncQuota(SyncCreditQuota $syncQuota, Tenant $tenant): void
+    {
+        if (! $syncQuota->trySync($tenant)) {
+            Inertia::flash('toast', ['type' => 'warning', 'message' => SyncCreditQuota::FAILED_MESSAGE]);
+        }
+    }
+
+    /**
+     * Credits consumed this month, null when the n8n database is unreachable.
+     */
+    private function creditsUsed(AgentData $data, Tenant $tenant): ?float
+    {
+        $phoneNumberIds = AgentPhoneNumber::on(TenantContext::ADMIN_CONNECTION)->where('tenant_id', $tenant->id)->pluck('phone_number_id')->all();
+        [$from, $to] = CreditQuota::currentPeriod($tenant->timezone);
+
+        try {
+            return round(array_sum($data->creditsUsed(array_values($phoneNumberIds), $from, $to)), 1);
+        } catch (Throwable $e) {
+            Log::warning('No se pudo leer el consumo de créditos de n8n', ['error' => $e->getMessage()]);
+
+            return null;
+        }
     }
 
     /**

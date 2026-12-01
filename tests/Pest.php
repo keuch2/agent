@@ -113,3 +113,36 @@ function n8nContact(string $phoneNumberId, string $telefono, string $name): void
         'nombre' => $name,
     ]);
 }
+
+/**
+ * AI usage of one n8n execution (table consumos), in credits.
+ */
+function n8nUsage(string $phoneNumberId, float $credits, string $at, ?int $executionId = null): void
+{
+    static $nextId = 1;
+
+    DB::connection('agentes')->table('consumos')->insert([
+        'execution_id' => $executionId ?? $nextId++,
+        'workflow_id' => 'AgenteTest',
+        'phone_number_id' => $phoneNumberId,
+        'telefono' => '595991000001',
+        'modelo' => 'claude-sonnet-5-5',
+        'tokens_entrada' => 2500,
+        'tokens_salida' => 300,
+        'costo_usd' => $credits / 100,
+        'creditos' => $credits,
+        'creado' => $at,
+    ]);
+}
+
+/**
+ * Rows of cupos_credito, keyed by phone number ID.
+ *
+ * @return array<string, array{cupo: string, creditos_mes: int, zona: string}>
+ */
+function creditQuotaRows(): array
+{
+    return DB::connection('agentes')->table('cupos_credito')->orderBy('phone_number_id')->get()
+        ->mapWithKeys(fn ($r) => [$r->phone_number_id => ['cupo' => $r->cupo, 'creditos_mes' => (int) $r->creditos_mes, 'zona' => $r->zona]])
+        ->all();
+}
