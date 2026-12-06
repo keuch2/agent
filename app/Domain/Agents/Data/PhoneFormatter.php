@@ -3,12 +3,21 @@
 namespace App\Domain\Agents\Data;
 
 /**
- * WhatsApp numbers as stored by Meta (digits with country code).
+ * WhatsApp numbers as stored by Meta (digits with country code). Facebook and
+ * Instagram contacts are stored as fb-<id> / ig-<id> (page-scoped IDs, not
+ * phones): they show as the channel name.
  */
 final class PhoneFormatter
 {
     public static function format(string $digits, bool $full): string
     {
+        if (str_starts_with($digits, 'fb-')) {
+            return 'Facebook';
+        }
+        if (str_starts_with($digits, 'ig-')) {
+            return 'Instagram';
+        }
+
         $digits = preg_replace('/\D/', '', $digits) ?? '';
 
         if (str_starts_with($digits, '595') && strlen($digits) === 12) {
