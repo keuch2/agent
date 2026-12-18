@@ -104,33 +104,42 @@ export default function LeadsIndex({
                         title="Leads"
                         description="Cada persona que le escribe a tu agente, con su ficha y sus conversaciones"
                     />
-                    {canExport && (
-                        <div className="flex flex-wrap gap-2">
-                            <Button variant="outline" asChild>
-                                <a
-                                    href={exportMethod.url({
-                                        query: {
-                                            agent: filters.agent ?? undefined,
-                                        },
-                                    })}
-                                >
-                                    <Download /> Exportar leads
-                                </a>
+                    <div className="flex flex-wrap gap-2">
+                        {funnelAgent && canManageFunnels && (
+                            <Button onClick={() => setEditingFunnel(true)}>
+                                <Settings2 /> Editar embudo
                             </Button>
-                            <Button variant="outline" asChild>
-                                <a
-                                    href={exportConversations.url({
-                                        query: {
-                                            days: 90,
-                                            agent: filters.agent ?? undefined,
-                                        },
-                                    })}
-                                >
-                                    <Download /> Conversaciones de 90 días
-                                </a>
-                            </Button>
-                        </div>
-                    )}
+                        )}
+                        {canExport && (
+                            <>
+                                <Button variant="outline" asChild>
+                                    <a
+                                        href={exportMethod.url({
+                                            query: {
+                                                agent:
+                                                    filters.agent ?? undefined,
+                                            },
+                                        })}
+                                    >
+                                        <Download /> Exportar leads
+                                    </a>
+                                </Button>
+                                <Button variant="outline" asChild>
+                                    <a
+                                        href={exportConversations.url({
+                                            query: {
+                                                days: 90,
+                                                agent:
+                                                    filters.agent ?? undefined,
+                                            },
+                                        })}
+                                    >
+                                        <Download /> Conversaciones de 90 días
+                                    </a>
+                                </Button>
+                            </>
+                        )}
+                    </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
@@ -232,15 +241,6 @@ export default function LeadsIndex({
                                 </Link>
                             ))}
                         </nav>
-                        {canManageFunnels && (
-                            <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => setEditingFunnel(true)}
-                            >
-                                <Settings2 /> Editar embudo
-                            </Button>
-                        )}
                     </div>
                 ) : (
                     agents.length > 1 && (
