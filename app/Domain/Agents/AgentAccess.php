@@ -76,6 +76,15 @@ final class AgentAccess
     }
 
     /**
+     * Tenant admins (and superadmins in support mode) edit the funnels of the
+     * tenant's agents.
+     */
+    public function canManageFunnels(User $user): bool
+    {
+        return $this->hasFullAccess($user);
+    }
+
+    /**
      * @return Collection<int, AgentGrant>
      */
     private function resolve(User $user): Collection

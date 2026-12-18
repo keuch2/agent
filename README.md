@@ -1,6 +1,6 @@
 # Portal de agentes
 
-Portal web donde los clientes de Mister Co. ven lo que hacen sus agentes de WhatsApp: estadísticas, conversaciones y acciones (derivaciones a una persona y avisos al equipo). El superadministrador crea las empresas y sus usuarios, registra los agentes y decide qué ve cada usuario.
+Portal web donde los clientes de Mister Co. ven lo que hacen sus agentes de WhatsApp: estadísticas, leads (ficha de cada contacto con su embudo de ventas y el historial de conversaciones) y acciones (derivaciones a una persona y avisos al equipo). El superadministrador crea las empresas y sus usuarios, registra los agentes y decide qué ve cada usuario.
 
 Los agentes **no** corren acá: se construyen y operan en n8n (https://agentic.codexpy.com, proyecto `var/www/n8n`). Este portal solo **lee** la base `agentes` de n8n con un rol de solo lectura.
 
@@ -61,10 +61,10 @@ Usuarios demo (contraseña `password`): `superadmin@misterco.test` (debe activar
 - `TenantContext` guarda la empresa activa del request o job. Sin empresa, las consultas fallan (`MissingTenantContext`) salvo en la conexión de plataforma.
 - Row Level Security de PostgreSQL como segunda barrera: el rol `agente_app` solo ve filas con `tenant_id = app_current_tenant_id()`. Toda tabla nueva con `tenant_id` debe llamar `RowLevelSecurity::enableForTable()` en su migración; un test lo verifica.
 - `users` es la excepción: se lee antes de conocer la empresa (login, 2FA), así que la aíslan el scope y las policies.
-- Roles por empresa: **Administrador** (gestiona usuarios y ve todos los agentes de su empresa con todos los permisos) y **Lector** (solo los agentes asignados en `agent_user`, con permisos por agente: conversaciones, acciones, estadísticas, teléfonos completos y exportar).
+- Roles por empresa: **Administrador** (gestiona usuarios y ve todos los agentes de su empresa con todos los permisos) y **Lector** (solo los agentes asignados en `agent_user`, con permisos por agente: leads y conversaciones, editar leads, acciones, estadísticas, teléfonos completos y exportar).
 - **La base de n8n no tiene empresas ni RLS**: el único aislamiento al leerla es `AgentAccess`, que da los Phone Number ID que el usuario puede ver. Toda lectura de `AgentData` recibe esa lista; nunca consultar la conexión `agentes` sin ella.
 - El superadmin entra a una empresa en **modo soporte** (queda auditado); desde la ficha de la empresa, "Usuarios y accesos" lo lleva directo a sus usuarios.
-- Se auditan las vistas de conversaciones y las exportaciones (`audit_logs`).
+- Se auditan las vistas y cambios de leads, los cambios del embudo y las exportaciones (`audit_logs`).
 
 ## Comandos
 

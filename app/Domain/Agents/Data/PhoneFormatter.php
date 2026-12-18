@@ -9,6 +9,18 @@ namespace App\Domain\Agents\Data;
  */
 final class PhoneFormatter
 {
+    /**
+     * @return 'whatsapp'|'facebook'|'instagram'
+     */
+    public static function channel(string $contact): string
+    {
+        return match (true) {
+            str_starts_with($contact, 'fb-') => 'facebook',
+            str_starts_with($contact, 'ig-') => 'instagram',
+            default => 'whatsapp',
+        };
+    }
+
     public static function format(string $digits, bool $full): string
     {
         if (str_starts_with($digits, 'fb-')) {

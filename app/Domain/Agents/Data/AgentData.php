@@ -35,77 +35,6 @@ final class AgentData
     public const array ACTION_EVENTS = ['aviso_email', 'aviso_whatsapp', 'mensaje_en_pausa', 'no_texto'];
 
     /**
-     * Conversations (one per contact and agent number), most recent first.
-     *
-     * @param  list<string>  $phoneNumberIds
-     * @param  list<string>  $fullPhoneIds  numbers whose contacts can be searched by phone
-     * @param  array{search?: string|null, status?: string|null, since?: CarbonImmutable|null}  $filters
-     * @return array{total: int, rows: list<array<string, mixed>>}
-     */
-    public function conversations(array $phoneNumberIds, array $fullPhoneIds, array $filters, int $limit, int $offset): array
-    {
-        if ($phoneNumberIds === []) {
-            return ['total' => 0, 'rows' => []];
-        }
-
-        $bindings = [$this->pgArray($phoneNumberIds)];
-        $where = [];
-
-        $search = trim((string) ($filters['search'] ?? ''));
-        if ($search !== '') {
-            $like = '%'.$this->escapeLike($search).'%';
-            $digits = preg_replace('/\D/', '', $search) ?? '';
-            $where[] = '(c.nombre ILIKE ? OR EXISTS (SELECT 1 FROM n8n_chat_histories h WHERE h.session_id = s.session_id AND '.self::TEXT.' ILIKE ?)'
-                .($digits !== '' && $fullPhoneIds !== [] ? ' OR (s.pid = ANY(CAST(? AS text[])) AND s.telefono LIKE ?)' : '').')';
-            array_push($bindings, $like, $like);
-            if ($digits !== '' && $fullPhoneIds !== []) {
-                array_push($bindings, $this->pgArray($fullPhoneIds), '%'.$digits.'%');
-            }
-        }
-
-        match ($filters['status'] ?? null) {
-            'handed_over' => $where[] = 's.derivada',
-            'paused' => $where[] = 'pa.hasta IS NOT NULL',
-            default => null,
-        };
-
-        if (($filters['since'] ?? null) instanceof CarbonImmutable) {
-            $where[] = 's.ultimo >= ?';
-            $bindings[] = $filters['since']->toIso8601String();
-        }
-
-        $marker = $this->escapeLike(self::HANDOVER_MARKER);
-        $sql = "
-            WITH s AS (
-                SELECT h.session_id,
-                       split_part(h.session_id, ':', 1) AS pid,
-                       split_part(h.session_id, ':', 2) AS telefono,
-                       min(h.id) AS id,
-                       max(h.id) AS ultimo_id,
-                       count(*) AS mensajes,
-                       max(h.creado) AS ultimo,
-                       bool_or(h.message->>'type' = 'ai' AND ".self::TEXT." LIKE '%{$marker}%') AS derivada
-                  FROM n8n_chat_histories h
-                 WHERE split_part(h.session_id, ':', 1) = ANY(CAST(? AS text[]))
-                 GROUP BY h.session_id
-            )
-            SELECT s.id, s.pid, s.telefono, s.mensajes, s.ultimo, s.derivada,
-                   m.message->>'type' AS ultimo_tipo,
-                   ".str_replace('h.', 'm.', self::TEXT).' AS ultimo_texto,
-                   c.nombre, pa.hasta AS pausa_hasta
-              FROM s
-              JOIN n8n_chat_histories m ON m.id = s.ultimo_id
-              LEFT JOIN contactos c ON c.phone_number_id = s.pid AND c.telefono = s.telefono
-              LEFT JOIN pausas pa ON pa.phone_number_id = s.pid AND pa.telefono = s.telefono AND pa.hasta > now()
-             '.($where === [] ? '' : 'WHERE '.implode(' AND ', $where));
-
-        $total = (int) $this->db()->scalar("SELECT count(*) FROM ({$sql}) q", $bindings);
-        $rows = $this->db()->select("{$sql} ORDER BY s.ultimo DESC, s.id DESC LIMIT {$limit} OFFSET {$offset}", $bindings);
-
-        return ['total' => $total, 'rows' => array_values(array_map(fn ($row) => (array) $row, $rows))];
-    }
-
-    /**
      * A conversation by its key (the ID of its first message), only if it
      * belongs to one of the given numbers.
      *
@@ -134,20 +63,27 @@ final class AgentData
     }
 
     /**
-     * Messages of a conversation in order. Agent replies are split at the
-     * handover marker: `text` is what the contact saw, `handover` the summary
-     * the team received (null if the reply did not hand over).
+     * Messages of a contact with an agent, in order: the sessions of every
+     * number of the agent. Agent replies are split at the handover marker:
+     * `text` is what the contact saw, `handover` the summary the team
+     * received (null if the reply did not hand over).
      *
+     * @param  list<string>  $phoneNumberIds  the numbers of one agent
      * @return list<array{id: int, author: string, text: string, handover: string|null, at: string|null}>
      */
-    public function messages(string $phoneNumberId, string $telefono): array
+    public function messages(array $phoneNumberIds, string $telefono): array
     {
+        if ($phoneNumberIds === []) {
+            return [];
+        }
+
+        $sessions = array_map(fn (string $pid) => $pid.':'.$telefono, $phoneNumberIds);
         $rows = $this->db()->select('
             SELECT h.id, h.message->>\'type\' AS tipo, '.self::TEXT.' AS texto, h.creado
               FROM n8n_chat_histories h
-             WHERE h.session_id = ?
-             ORDER BY h.id
-        ', [$phoneNumberId.':'.$telefono]);
+             WHERE h.session_id = ANY(CAST(? AS text[]))
+             ORDER BY h.creado, h.id
+        ', [$this->pgArray($sessions)]);
 
         return array_values(array_map(function ($row): array {
             [$text, $handover] = $row->tipo === 'ai' ? self::splitHandover((string) $row->texto) : [(string) $row->texto, null];
@@ -160,6 +96,90 @@ final class AgentData
                 'at' => $row->creado === null ? null : (string) $row->creado,
             ];
         }, $rows));
+    }
+
+    /**
+     * One row per contact of the given numbers (session), to keep the leads
+     * up to date: first message ID and time, last time, number of messages,
+     * whether it was handed over and the profile name.
+     *
+     * @param  list<string>  $phoneNumberIds
+     * @return list<array{pid: string, telefono: string, id: int, primero: string|null, ultimo: string|null, mensajes: int, derivada: bool, nombre: string|null}>
+     */
+    public function contactSummaries(array $phoneNumberIds): array
+    {
+        if ($phoneNumberIds === []) {
+            return [];
+        }
+
+        $marker = $this->escapeLike(self::HANDOVER_MARKER);
+        $rows = $this->db()->select("
+            SELECT s.*, c.nombre
+              FROM (
+                    SELECT split_part(h.session_id, ':', 1) AS pid,
+                           split_part(h.session_id, ':', 2) AS telefono,
+                           min(h.id) AS id, min(h.creado) AS primero, max(h.creado) AS ultimo, count(*) AS mensajes,
+                           bool_or(h.message->>'type' = 'ai' AND ".self::TEXT." LIKE '%{$marker}%') AS derivada
+                      FROM n8n_chat_histories h
+                     WHERE split_part(h.session_id, ':', 1) = ANY(CAST(? AS text[]))
+                     GROUP BY h.session_id
+                   ) s
+              LEFT JOIN contactos c ON c.phone_number_id = s.pid AND c.telefono = s.telefono
+        ", [$this->pgArray($phoneNumberIds)]);
+
+        return array_values(array_map(fn ($r) => [
+            'pid' => (string) $r->pid,
+            'telefono' => (string) $r->telefono,
+            'id' => (int) $r->id,
+            'primero' => $r->primero === null ? null : (string) $r->primero,
+            'ultimo' => $r->ultimo === null ? null : (string) $r->ultimo,
+            'mensajes' => (int) $r->mensajes,
+            'derivada' => (bool) $r->derivada,
+            'nombre' => $r->nombre === null ? null : (string) $r->nombre,
+        ], $rows));
+    }
+
+    /**
+     * Contacts whose messages contain the text.
+     *
+     * @param  list<string>  $phoneNumberIds
+     * @return list<array{pid: string, telefono: string}>
+     */
+    public function contactsMentioning(array $phoneNumberIds, string $text): array
+    {
+        if ($phoneNumberIds === [] || trim($text) === '') {
+            return [];
+        }
+
+        $rows = $this->db()->select("
+            SELECT DISTINCT split_part(h.session_id, ':', 1) AS pid, split_part(h.session_id, ':', 2) AS telefono
+              FROM n8n_chat_histories h
+             WHERE split_part(h.session_id, ':', 1) = ANY(CAST(? AS text[]))
+               AND ".self::TEXT.' ILIKE ?
+        ', [$this->pgArray($phoneNumberIds), '%'.$this->escapeLike(trim($text)).'%']);
+
+        return array_values(array_map(fn ($r) => ['pid' => (string) $r->pid, 'telefono' => (string) $r->telefono], $rows));
+    }
+
+    /**
+     * Contacts handed over to a person right now (the agent is silent until `hasta`).
+     *
+     * @param  list<string>  $phoneNumberIds
+     * @return list<array{pid: string, telefono: string, hasta: string}>
+     */
+    public function activePauses(array $phoneNumberIds): array
+    {
+        if ($phoneNumberIds === []) {
+            return [];
+        }
+
+        $rows = $this->db()->select('
+            SELECT phone_number_id AS pid, telefono, hasta
+              FROM pausas
+             WHERE phone_number_id = ANY(CAST(? AS text[])) AND hasta > now()
+        ', [$this->pgArray($phoneNumberIds)]);
+
+        return array_values(array_map(fn ($r) => ['pid' => (string) $r->pid, 'telefono' => (string) $r->telefono, 'hasta' => (string) $r->hasta], $rows));
     }
 
     /**

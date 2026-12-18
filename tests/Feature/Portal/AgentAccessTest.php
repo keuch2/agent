@@ -29,7 +29,7 @@ it('gives tenant admins every agent of their tenant with every ability', functio
 });
 
 it('gives viewers only their assigned agents with the assigned abilities', function () {
-    $viewer = viewerOf($this->tenant, [$this->ventas], ['can_view_full_phone' => false, 'can_export' => false]);
+    $viewer = viewerOf($this->tenant, [$this->ventas], ['can_manage_leads' => false, 'can_view_full_phone' => false, 'can_export' => false]);
     setPermissionsTeamId($this->tenant->id);
 
     expect(grantsOf($viewer, $this->tenant))->toBe([

@@ -16,17 +16,18 @@ use Illuminate\Database\Eloquent\Relations\Pivot;
  * @property int $agent_id
  * @property int $user_id
  * @property bool $can_view_conversations
+ * @property bool $can_manage_leads
  * @property bool $can_view_actions
  * @property bool $can_view_stats
  * @property bool $can_view_full_phone
  * @property bool $can_export
  */
-#[Fillable(['tenant_id', 'agent_id', 'user_id', 'can_view_conversations', 'can_view_actions', 'can_view_stats', 'can_view_full_phone', 'can_export'])]
+#[Fillable(['tenant_id', 'agent_id', 'user_id', 'can_view_conversations', 'can_manage_leads', 'can_view_actions', 'can_view_stats', 'can_view_full_phone', 'can_export'])]
 class AgentAssignment extends Pivot
 {
     use BelongsToTenant;
 
-    public const array PERMISSIONS = ['can_view_conversations', 'can_view_actions', 'can_view_stats', 'can_view_full_phone', 'can_export'];
+    public const array PERMISSIONS = ['can_view_conversations', 'can_manage_leads', 'can_view_actions', 'can_view_stats', 'can_view_full_phone', 'can_export'];
 
     protected $table = 'agent_user';
 

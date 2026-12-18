@@ -1,0 +1,348 @@
+import { Form, Head, Link } from '@inertiajs/react';
+import { ArrowLeft, UserRoundCheck } from 'lucide-react';
+import LeadController from '@/actions/App/Http/Controllers/Portal/LeadController';
+import InputError from '@/components/input-error';
+import { NativeSelect } from '@/components/native-select';
+import { ConversationThread } from '@/components/portal/conversation-thread';
+import type { Event, Message } from '@/components/portal/conversation-thread';
+import { stageClass } from '@/components/portal/funnel-dialog';
+import type { Stage } from '@/components/portal/funnel-dialog';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { formatDateTime } from '@/lib/format';
+import { cn } from '@/lib/utils';
+import { index } from '@/routes/leads';
+
+type Lead = {
+    id: number;
+    display_name: string | null;
+    name: string | null;
+    profile_name: string | null;
+    phone: string;
+    channel: 'whatsapp' | 'facebook' | 'instagram';
+    agent: string;
+    email: string | null;
+    contact_phone: string | null;
+    company: string | null;
+    interest: string | null;
+    notes: string | null;
+    next_follow_up_on: string | null;
+    lead_stage_id: number | null;
+    owner_id: number | null;
+    first_message_at: string | null;
+    last_message_at: string | null;
+    message_count: number;
+    handed_over: boolean;
+    paused_until: string | null;
+};
+
+type Props = {
+    lead: Lead;
+    stages: Stage[];
+    owners: { value: number; label: string }[];
+    canEdit: boolean;
+    canEditContactPhone: boolean;
+    messages: Message[];
+    events: Event[];
+};
+
+const CHANNELS = {
+    whatsapp: 'WhatsApp',
+    facebook: 'Messenger de Facebook',
+    instagram: 'Instagram',
+};
+
+function Field({
+    id,
+    label,
+    error,
+    children,
+}: {
+    id: string;
+    label: string;
+    error?: string;
+    children: React.ReactNode;
+}) {
+    return (
+        <div className="grid gap-1.5">
+            <Label htmlFor={id}>{label}</Label>
+            {children}
+            <InputError message={error} />
+        </div>
+    );
+}
+
+function Fact({ label, value }: { label: string; value: React.ReactNode }) {
+    return (
+        <div className="flex justify-between gap-3 py-1.5 text-sm">
+            <dt className="text-muted-foreground">{label}</dt>
+            <dd className="text-right tabular-nums">{value}</dd>
+        </div>
+    );
+}
+
+export default function LeadShow({
+    lead,
+    stages,
+    owners,
+    canEdit,
+    canEditContactPhone,
+    messages,
+    events,
+}: Props) {
+    const title = lead.display_name ?? lead.phone;
+    const stage = stages.find((s) => s.id === lead.lead_stage_id);
+
+    return (
+        <>
+            <Head title={title} />
+            <div className="flex flex-col gap-4 p-4">
+                <div className="flex flex-wrap items-center gap-3">
+                    <Button variant="ghost" size="icon" asChild>
+                        <Link href={index()} aria-label="Volver a leads">
+                            <ArrowLeft />
+                        </Link>
+                    </Button>
+                    <div className="min-w-0 flex-1">
+                        <h1 className="truncate text-xl font-semibold tracking-tight">
+                            {title}
+                        </h1>
+                        <p className="text-sm text-muted-foreground">
+                            {lead.display_name && (
+                                <span className="tabular-nums">
+                                    {lead.phone} ·{' '}
+                                </span>
+                            )}
+                            {lead.agent}
+                        </p>
+                    </div>
+                    {stage && (
+                        <Badge
+                            variant="outline"
+                            className={cn('py-1', stageClass(stage.kind))}
+                        >
+                            {stage.name}
+                        </Badge>
+                    )}
+                    {lead.paused_until && (
+                        <Badge variant="secondary" className="py-1">
+                            <UserRoundCheck /> Lo atiende el equipo hasta el{' '}
+                            {formatDateTime(lead.paused_until)}
+                        </Badge>
+                    )}
+                </div>
+
+                <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
+                    <section
+                        aria-label="Ficha del lead"
+                        className="rounded-xl border bg-card p-4 lg:order-2"
+                    >
+                        <h2 className="mb-3 font-medium">Ficha</h2>
+                        <Form
+                            {...LeadController.update.form(lead.id)}
+                            options={{ preserveScroll: true }}
+                            className="space-y-4"
+                        >
+                            {({ processing, errors, isDirty }) => (
+                                <fieldset
+                                    disabled={!canEdit}
+                                    className="space-y-4"
+                                >
+                                    <Field
+                                        id="lead_stage_id"
+                                        label="Etapa"
+                                        error={errors.lead_stage_id}
+                                    >
+                                        <NativeSelect
+                                            id="lead_stage_id"
+                                            name="lead_stage_id"
+                                            defaultValue={
+                                                lead.lead_stage_id ?? ''
+                                            }
+                                            options={stages.map((s) => ({
+                                                value: s.id,
+                                                label: s.name,
+                                            }))}
+                                        />
+                                    </Field>
+                                    <div className="grid grid-cols-2 gap-3">
+                                        <Field
+                                            id="owner_id"
+                                            label="Responsable"
+                                            error={errors.owner_id}
+                                        >
+                                            <NativeSelect
+                                                id="owner_id"
+                                                name="owner_id"
+                                                defaultValue={
+                                                    lead.owner_id ?? ''
+                                                }
+                                                placeholder="Sin asignar"
+                                                options={owners}
+                                            />
+                                        </Field>
+                                        <Field
+                                            id="next_follow_up_on"
+                                            label="Próximo seguimiento"
+                                            error={errors.next_follow_up_on}
+                                        >
+                                            <Input
+                                                id="next_follow_up_on"
+                                                name="next_follow_up_on"
+                                                type="date"
+                                                defaultValue={
+                                                    lead.next_follow_up_on ?? ''
+                                                }
+                                            />
+                                        </Field>
+                                    </div>
+                                    <Field
+                                        id="name"
+                                        label="Nombre"
+                                        error={errors.name}
+                                    >
+                                        <Input
+                                            id="name"
+                                            name="name"
+                                            defaultValue={lead.name ?? ''}
+                                            placeholder={
+                                                lead.profile_name ?? undefined
+                                            }
+                                            autoComplete="off"
+                                        />
+                                    </Field>
+                                    <Field
+                                        id="email"
+                                        label="Email"
+                                        error={errors.email}
+                                    >
+                                        <Input
+                                            id="email"
+                                            name="email"
+                                            type="email"
+                                            defaultValue={lead.email ?? ''}
+                                            autoComplete="off"
+                                        />
+                                    </Field>
+                                    {canEditContactPhone && (
+                                        <Field
+                                            id="contact_phone"
+                                            label="Teléfono de contacto"
+                                            error={errors.contact_phone}
+                                        >
+                                            <Input
+                                                id="contact_phone"
+                                                name="contact_phone"
+                                                type="tel"
+                                                defaultValue={
+                                                    lead.contact_phone ?? ''
+                                                }
+                                                autoComplete="off"
+                                            />
+                                        </Field>
+                                    )}
+                                    <Field
+                                        id="company"
+                                        label="Empresa"
+                                        error={errors.company}
+                                    >
+                                        <Input
+                                            id="company"
+                                            name="company"
+                                            defaultValue={lead.company ?? ''}
+                                            autoComplete="off"
+                                        />
+                                    </Field>
+                                    <Field
+                                        id="interest"
+                                        label="Servicio de interés"
+                                        error={errors.interest}
+                                    >
+                                        <Input
+                                            id="interest"
+                                            name="interest"
+                                            defaultValue={lead.interest ?? ''}
+                                            autoComplete="off"
+                                        />
+                                    </Field>
+                                    <Field
+                                        id="notes"
+                                        label="Notas"
+                                        error={errors.notes}
+                                    >
+                                        <textarea
+                                            id="notes"
+                                            name="notes"
+                                            rows={5}
+                                            maxLength={5000}
+                                            defaultValue={lead.notes ?? ''}
+                                            className="w-full rounded-md border border-input bg-transparent px-3 py-2 text-base shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 md:text-sm dark:bg-input/30"
+                                        />
+                                    </Field>
+                                    {canEdit ? (
+                                        <Button
+                                            disabled={processing || !isDirty}
+                                            className="w-full"
+                                        >
+                                            Guardar ficha
+                                        </Button>
+                                    ) : (
+                                        <p className="text-sm text-muted-foreground">
+                                            Podés ver la ficha, pero no
+                                            editarla.
+                                        </p>
+                                    )}
+                                </fieldset>
+                            )}
+                        </Form>
+
+                        <dl className="mt-4 divide-y border-t pt-2">
+                            <Fact
+                                label="Canal"
+                                value={CHANNELS[lead.channel]}
+                            />
+                            {lead.profile_name && (
+                                <Fact
+                                    label="Nombre de perfil"
+                                    value={lead.profile_name}
+                                />
+                            )}
+                            <Fact
+                                label="Primer mensaje"
+                                value={formatDateTime(lead.first_message_at)}
+                            />
+                            <Fact
+                                label="Último mensaje"
+                                value={formatDateTime(lead.last_message_at)}
+                            />
+                            <Fact label="Mensajes" value={lead.message_count} />
+                            <Fact
+                                label="Derivado al equipo"
+                                value={lead.handed_over ? 'Sí' : 'No'}
+                            />
+                        </dl>
+                    </section>
+
+                    <section
+                        aria-label="Historial de conversaciones"
+                        className="flex flex-col gap-3 lg:order-1"
+                    >
+                        <h2 className="font-medium">
+                            Historial de conversaciones
+                        </h2>
+                        <ConversationThread
+                            messages={messages}
+                            events={events}
+                        />
+                    </section>
+                </div>
+            </div>
+        </>
+    );
+}
+
+LeadShow.layout = {
+    breadcrumbs: [{ title: 'Leads', href: index() }],
+};

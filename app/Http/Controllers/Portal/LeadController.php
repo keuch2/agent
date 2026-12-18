@@ -1,0 +1,420 @@
+<?php
+
+namespace App\Http\Controllers\Portal;
+
+use App\Domain\Agents\AgentGrant;
+use App\Domain\Agents\Data\AgentData;
+use App\Domain\Agents\Data\PhoneFormatter;
+use App\Domain\Agents\Enums\AgentAbility;
+use App\Domain\Agents\Models\Agent;
+use App\Domain\Audit\AuditLogger;
+use App\Domain\Leads\Actions\EnsureLeadStages;
+use App\Domain\Leads\Actions\SyncLeads;
+use App\Domain\Leads\Enums\LeadStageKind;
+use App\Domain\Leads\Models\Lead;
+use App\Domain\Leads\Models\LeadStage;
+use App\Http\Requests\Portal\LeadRequest;
+use App\Models\User;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
+use Inertia\Inertia;
+use Inertia\Response;
+use RuntimeException;
+use Symfony\Component\HttpFoundation\StreamedResponse;
+
+/**
+ * Leads: one card per contact of each agent, with the conversation history
+ * read from n8n. Visible with ViewConversations, editable with ManageLeads.
+ */
+class LeadController extends PortalController
+{
+    private const int PER_PAGE = 25;
+
+    private const array STATUSES = ['handed_over', 'paused', 'follow_up'];
+
+    public function index(Request $request, AgentData $data, SyncLeads $sync, EnsureLeadStages $stages): Response
+    {
+        $user = $this->user($request);
+        $all = $this->access->grantsWith($user, AgentAbility::ViewConversations);
+        abort_if($all->isEmpty(), 403);
+
+        $grants = $this->grants($request, AgentAbility::ViewConversations);
+        $agents = $grants->map(fn (AgentGrant $g) => $g->agent)->values();
+        $sync->handle($agents);
+
+        $pauses = $this->pauses($data, $grants);
+        $status = in_array($request->query('status'), self::STATUSES, true) ? (string) $request->query('status') : null;
+        $search = $request->string('q')->limit(100, '')->trim()->toString();
+        $owner = $request->query('owner');
+        $stageId = $request->integer('stage') ?: null;
+
+        $query = Lead::query()->whereIn('agent_id', $grants->keys()->all());
+        $this->applySearch($query, $search, $grants, $data);
+        $this->applyStatus($query, $status, $pauses, $this->timezone($request));
+        match (true) {
+            $owner === 'me' => $query->where('owner_id', $user->id),
+            $owner === 'none' => $query->whereNull('owner_id'),
+            is_numeric($owner) => $query->where('owner_id', (int) $owner),
+            default => null,
+        };
+
+        // The funnel is per agent: stage tabs only when one agent is shown.
+        $funnelAgent = $agents->count() === 1 ? $agents->first() : null;
+        $funnel = [];
+        if ($funnelAgent instanceof Agent) {
+            $stages->handle(collect([$funnelAgent]));
+            $counts = (clone $query)->toBase()->selectRaw('lead_stage_id, count(*) AS total')->groupBy('lead_stage_id')->pluck('total', 'lead_stage_id');
+            $funnel = LeadStage::query()->where('agent_id', $funnelAgent->id)->orderBy('position')->get()
+                ->map(fn (LeadStage $s) => $s->toOption() + ['count' => (int) ($counts[$s->id] ?? 0)])->values()->all();
+        }
+
+        if ($stageId !== null) {
+            $query->where('lead_stage_id', $stageId);
+        }
+
+        $today = CarbonImmutable::now($this->timezone($request))->toDateString();
+        $leads = $query->with(['stage', 'owner:id,name'])
+            ->orderByDesc('last_message_at')->orderByDesc('id')
+            ->paginate(self::PER_PAGE)->withQueryString()
+            ->through(function (Lead $lead) use ($grants, $pauses, $today): array {
+                $grant = $grants->get($lead->agent_id);
+
+                return [
+                    'id' => $lead->id,
+                    'name' => $lead->displayName(),
+                    'phone' => $this->phone($lead->telefono, $grant),
+                    'agent' => $grant?->agent->name,
+                    'company' => $lead->company,
+                    'stage' => $lead->stage?->toOption(),
+                    'owner' => $lead->owner?->name,
+                    'last_at' => $lead->last_message_at?->toIso8601String(),
+                    'messages' => $lead->message_count,
+                    'handed_over' => $lead->handed_over,
+                    'paused_until' => $pauses[$lead->agent_id.':'.$lead->telefono] ?? null,
+                    'follow_up' => $lead->next_follow_up_on?->toDateString(),
+                    'follow_up_due' => $lead->next_follow_up_on !== null && $lead->next_follow_up_on->toDateString() <= $today,
+                ];
+            });
+
+        return Inertia::render('leads/index', [
+            'leads' => $leads,
+            'agents' => $this->agentOptions($all),
+            'funnel' => $funnel,
+            'funnelAgent' => $funnelAgent?->only(['id', 'name']),
+            'owners' => $this->owners(),
+            'filters' => [
+                'agent' => $request->integer('agent') ?: null,
+                'q' => $search === '' ? null : $search,
+                'status' => $status,
+                'owner' => is_string($owner) && $owner !== '' ? $owner : null,
+                'stage' => $stageId,
+            ],
+            'canExport' => $all->contains(fn (AgentGrant $g) => $g->allows(AgentAbility::Export)),
+            'canManageFunnels' => $this->access->canManageFunnels($user),
+            'stageKinds' => LeadStageKind::options(),
+        ]);
+    }
+
+    public function show(Request $request, Lead $lead, AgentData $data, SyncLeads $sync, AuditLogger $audit): Response
+    {
+        $grant = $this->leadGrant($request, $lead);
+        $sync->handle(collect([$grant->agent]));
+        $lead->refresh()->load('stage');
+
+        $pids = $grant->phoneNumberIds();
+        $pause = collect($data->activePauses($pids))->firstWhere('telefono', $lead->telefono);
+        $fullPhone = $grant->allows(AgentAbility::ViewFullPhone);
+
+        $actions = $grant->allows(AgentAbility::ViewActions)
+            ? $data->actions($pids, ['telefono' => $lead->telefono], 100, 0)['rows']
+            : [];
+
+        $audit->record('lead.viewed', $lead);
+
+        return Inertia::render('leads/show', [
+            'lead' => [
+                'id' => $lead->id,
+                'display_name' => $lead->displayName(),
+                'name' => $lead->name,
+                'profile_name' => $lead->profile_name,
+                'phone' => $this->phone($lead->telefono, $grant),
+                'channel' => PhoneFormatter::channel($lead->telefono),
+                'agent' => $grant->agent->name,
+                'email' => $lead->email,
+                'contact_phone' => $fullPhone ? $lead->contact_phone : null,
+                'company' => $lead->company,
+                'interest' => $lead->interest,
+                'notes' => $lead->notes,
+                'next_follow_up_on' => $lead->next_follow_up_on?->toDateString(),
+                'lead_stage_id' => $lead->lead_stage_id,
+                'owner_id' => $lead->owner_id,
+                'first_message_at' => $lead->first_message_at?->toIso8601String(),
+                'last_message_at' => $lead->last_message_at?->toIso8601String(),
+                'message_count' => $lead->message_count,
+                'handed_over' => $lead->handed_over,
+                'paused_until' => $pause['hasta'] ?? null,
+            ],
+            'stages' => LeadStage::query()->where('agent_id', $lead->agent_id)->orderBy('position')->get()
+                ->map(fn (LeadStage $s) => $s->toOption())->values(),
+            'owners' => $this->owners(),
+            'canEdit' => $grant->allows(AgentAbility::ManageLeads),
+            'canEditContactPhone' => $fullPhone,
+            'messages' => $data->messages($pids, $lead->telefono),
+            'events' => array_values(array_map(fn (array $a) => [
+                'type' => $a['tipo'],
+                'at' => $a['creado'],
+                'data' => $a['datos'],
+            ], array_filter($actions, fn (array $a) => $a['tipo'] !== 'derivacion'))),
+        ]);
+    }
+
+    public function update(LeadRequest $request, Lead $lead, AuditLogger $audit): RedirectResponse
+    {
+        $grant = $this->leadGrant($request, $lead);
+        abort_unless($grant->allows(AgentAbility::ManageLeads), 403);
+
+        $values = $request->validated();
+        if (! $grant->allows(AgentAbility::ViewFullPhone)) {
+            unset($values['contact_phone']);
+        }
+
+        $lead->fill($values)->save();
+        $audit->recordChanges('lead.updated', $lead);
+
+        Inertia::flash('toast', ['type' => 'success', 'message' => 'Lead guardado.']);
+
+        return back();
+    }
+
+    public function export(Request $request, SyncLeads $sync, AuditLogger $audit): StreamedResponse
+    {
+        $grants = $this->grants($request, AgentAbility::Export)
+            ->filter(fn (AgentGrant $g) => $g->allows(AgentAbility::ViewConversations));
+        abort_if($grants->isEmpty(), 403);
+
+        $sync->handle($grants->map(fn (AgentGrant $g) => $g->agent)->values());
+
+        foreach ($grants as $grant) {
+            $audit->record('leads.exported', $grant->agent);
+        }
+
+        $timezone = $this->timezone($request);
+        $leads = Lead::query()->whereIn('agent_id', $grants->keys()->all())
+            ->with(['stage', 'owner:id,name'])->orderByDesc('last_message_at')->lazyById(500);
+
+        return $this->csv('leads', [
+            'Agente', 'Nombre', 'Teléfono / canal', 'Email', 'Teléfono de contacto', 'Empresa', 'Servicio de interés',
+            'Etapa', 'Responsable', 'Próximo seguimiento', 'Primer mensaje', 'Último mensaje', 'Mensajes', 'Derivado', 'Notas',
+        ], function () use ($leads, $grants, $timezone): iterable {
+            foreach ($leads as $lead) {
+                $grant = $grants->get($lead->agent_id);
+                $full = $grant?->allows(AgentAbility::ViewFullPhone) ?? false;
+
+                yield [
+                    $grant?->agent->name,
+                    $lead->displayName(),
+                    $this->phone($lead->telefono, $grant),
+                    $lead->email,
+                    $full ? $lead->contact_phone : null,
+                    $lead->company,
+                    $lead->interest,
+                    $lead->stage?->name,
+                    $lead->owner?->name,
+                    $lead->next_follow_up_on?->toDateString(),
+                    $lead->first_message_at?->setTimezone($timezone)->format('Y-m-d H:i'),
+                    $lead->last_message_at?->setTimezone($timezone)->format('Y-m-d H:i'),
+                    $lead->message_count,
+                    $lead->handed_over ? 'Sí' : 'No',
+                    $lead->notes,
+                ];
+            }
+        });
+    }
+
+    /**
+     * Every message of the last N days (what the Conversations tab exported).
+     */
+    public function exportConversations(Request $request, AgentData $data, AuditLogger $audit): StreamedResponse
+    {
+        $grants = $this->grants($request, AgentAbility::Export)
+            ->filter(fn (AgentGrant $g) => $g->allows(AgentAbility::ViewConversations));
+        abort_if($grants->isEmpty(), 403);
+
+        $byNumber = $this->byPhoneNumberId($grants);
+        $days = in_array($request->integer('days'), [7, 30, 90, 365], true) ? $request->integer('days') : 30;
+        $to = CarbonImmutable::now();
+        $from = $to->subDays($days);
+
+        foreach ($grants as $grant) {
+            $audit->record('conversations.exported', $grant->agent, new: ['days' => $days]);
+        }
+
+        $timezone = $this->timezone($request);
+
+        return $this->csv('conversaciones', ['Fecha', 'Agente', 'Contacto', 'Teléfono', 'Autor', 'Mensaje'], function () use ($data, $byNumber, $from, $to, $timezone): iterable {
+            foreach ($data->exportMessages(array_keys($byNumber), $from, $to) as $row) {
+                $grant = $byNumber[$row->pid] ?? null;
+                $text = $row->tipo === 'ai' ? AgentData::splitHandover((string) $row->texto)[0] : (string) $row->texto;
+
+                yield [
+                    CarbonImmutable::parse($row->creado)->setTimezone($timezone)->format('Y-m-d H:i'),
+                    $grant?->agent->name,
+                    $row->nombre,
+                    $this->phone($row->telefono, $grant),
+                    $row->tipo === 'ai' ? 'Agente' : 'Cliente',
+                    $text,
+                ];
+            }
+        });
+    }
+
+    /**
+     * Old conversation links (actions page, bookmarks): open the contact's lead.
+     */
+    public function fromConversation(Request $request, int $conversation, AgentData $data, SyncLeads $sync): RedirectResponse
+    {
+        $byNumber = $this->byPhoneNumberId($this->access->grantsWith($this->user($request), AgentAbility::ViewConversations));
+        $found = $data->conversation($conversation, array_keys($byNumber));
+        abort_if($found === null, 404);
+
+        $agent = $byNumber[$found['pid']]->agent;
+        $sync->handle(collect([$agent]));
+        $lead = Lead::query()->where('agent_id', $agent->id)->where('telefono', $found['telefono'])->firstOrFail();
+
+        return to_route('leads.show', $lead);
+    }
+
+    private function leadGrant(Request $request, Lead $lead): AgentGrant
+    {
+        $grant = $this->access->grant($this->user($request), $lead->agent_id);
+        abort_unless($grant !== null && $grant->allows(AgentAbility::ViewConversations), 404);
+
+        return $grant;
+    }
+
+    /**
+     * Name, card fields, the contact's phone where it may be seen, and the
+     * text of the conversations.
+     *
+     * @param  Builder<Lead>  $query
+     * @param  Collection<int, AgentGrant>  $grants
+     */
+    private function applySearch(Builder $query, string $search, Collection $grants, AgentData $data): void
+    {
+        if ($search === '') {
+            return;
+        }
+
+        $like = '%'.str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $search).'%';
+        $digits = preg_replace('/\D/', '', $search) ?? '';
+        $fullAgents = $grants->filter(fn (AgentGrant $g) => $g->allows(AgentAbility::ViewFullPhone))->keys()->all();
+
+        $byNumber = $this->byPhoneNumberId($grants);
+        $mentioning = array_map(
+            fn (array $c) => $byNumber[$c['pid']]->agent->id.':'.$c['telefono'],
+            $data->contactsMentioning(array_keys($byNumber), $search),
+        );
+
+        $query->where(function (Builder $w) use ($like, $digits, $fullAgents, $mentioning): void {
+            foreach (['name', 'profile_name', 'email', 'company', 'interest', 'notes'] as $column) {
+                $w->orWhere($column, 'ilike', $like);
+            }
+
+            if (strlen($digits) >= 3 && $fullAgents !== []) {
+                $w->orWhere(fn (Builder $p) => $p->whereIn('agent_id', $fullAgents)
+                    ->where(fn (Builder $x) => $x->where('telefono', 'like', '%'.$digits.'%')
+                        ->orWhereRaw("regexp_replace(coalesce(contact_phone, ''), '\\D', '', 'g') LIKE ?", ['%'.$digits.'%'])));
+            }
+
+            if ($mentioning !== []) {
+                $w->orWhereRaw("(agent_id::text || ':' || telefono) = ANY(CAST(? AS text[]))", [$this->pgArray($mentioning)]);
+            }
+        });
+    }
+
+    /**
+     * @param  Builder<Lead>  $query
+     * @param  array<string, string>  $pauses
+     */
+    private function applyStatus(Builder $query, ?string $status, array $pauses, string $timezone): void
+    {
+        match ($status) {
+            'handed_over' => $query->where('handed_over', true),
+            'paused' => $query->whereRaw("(agent_id::text || ':' || telefono) = ANY(CAST(? AS text[]))", [$this->pgArray(array_keys($pauses))]),
+            'follow_up' => $query->whereNotNull('next_follow_up_on')
+                ->where('next_follow_up_on', '<=', CarbonImmutable::now($timezone)->toDateString()),
+            default => null,
+        };
+    }
+
+    /**
+     * Contacts with the team right now, keyed by "agent ID\0contact".
+     *
+     * @param  Collection<int, AgentGrant>  $grants
+     * @return array<string, string>
+     */
+    private function pauses(AgentData $data, Collection $grants): array
+    {
+        $byNumber = $this->byPhoneNumberId($grants);
+        $pauses = [];
+
+        foreach ($data->activePauses(array_keys($byNumber)) as $pause) {
+            $pauses[$byNumber[$pause['pid']]->agent->id.':'.$pause['telefono']] = $pause['hasta'];
+        }
+
+        return $pauses;
+    }
+
+    /**
+     * Users of the tenant who can be in charge of a lead.
+     *
+     * @return list<array{value: int, label: string}>
+     */
+    private function owners(): array
+    {
+        return array_values(User::query()->orderBy('name')->get(['id', 'name'])
+            ->map(fn (User $u) => ['value' => $u->id, 'label' => $u->name])->all());
+    }
+
+    /**
+     * @param  list<string>  $header
+     * @param  callable(): iterable<list<mixed>>  $rows
+     */
+    private function csv(string $name, array $header, callable $rows): StreamedResponse
+    {
+        return response()->streamDownload(function () use ($header, $rows): void {
+            $out = fopen('php://output', 'w');
+            if ($out === false) {
+                throw new RuntimeException('No se pudo abrir la salida del CSV.');
+            }
+            fwrite($out, "\xEF\xBB\xBF");
+            fputcsv($out, $header);
+
+            foreach ($rows() as $row) {
+                fputcsv($out, $row);
+            }
+
+            fclose($out);
+        }, $name.'-'.CarbonImmutable::now()->format('Y-m-d').'.csv', ['Content-Type' => 'text/csv; charset=utf-8']);
+    }
+
+    /**
+     * @param  list<string>  $values
+     */
+    private function pgArray(array $values): string
+    {
+        return '{'.implode(',', array_map(
+            fn (string $v) => '"'.str_replace(['\\', '"'], ['\\\\', '\\"'], $v).'"',
+            $values,
+        )).'}';
+    }
+
+    private function user(Request $request): User
+    {
+        /** @var User */
+        return $request->user();
+    }
+}

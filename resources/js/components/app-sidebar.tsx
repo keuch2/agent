@@ -5,8 +5,8 @@ import {
     LayoutGrid,
     ListChecks,
     Mail,
-    MessagesSquare,
     Users,
+    UsersRound,
 } from 'lucide-react';
 import AppLogo from '@/components/app-logo';
 import { NavMain } from '@/components/nav-main';
@@ -25,7 +25,7 @@ import { index as actionsIndex } from '@/routes/actions';
 import { index as agentsIndex } from '@/routes/admin/agents';
 import { edit as mailSettings } from '@/routes/admin/settings/mail';
 import { index as tenantsIndex } from '@/routes/admin/tenants';
-import { index as conversationsIndex } from '@/routes/conversations';
+import { index as leadsIndex } from '@/routes/leads';
 import { index as usersIndex } from '@/routes/users';
 import type { Auth, NavItem } from '@/types';
 
@@ -52,9 +52,9 @@ function navigation(auth: Auth): {
 
     if (auth.can.viewConversations) {
         items.push({
-            title: 'Conversaciones',
-            href: conversationsIndex(),
-            icon: MessagesSquare,
+            title: 'Leads',
+            href: leadsIndex(),
+            icon: UsersRound,
         });
     }
 

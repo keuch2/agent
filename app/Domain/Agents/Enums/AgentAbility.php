@@ -3,11 +3,13 @@
 namespace App\Domain\Agents\Enums;
 
 /**
- * What a user can see of an agent; each case is a column of agent_user.
+ * What a user can see (and edit) of an agent; each case is a column of
+ * agent_user. ManageLeads only matters together with ViewConversations.
  */
 enum AgentAbility: string
 {
     case ViewConversations = 'can_view_conversations';
+    case ManageLeads = 'can_manage_leads';
     case ViewActions = 'can_view_actions';
     case ViewStats = 'can_view_stats';
     case ViewFullPhone = 'can_view_full_phone';
@@ -16,7 +18,8 @@ enum AgentAbility: string
     public function label(): string
     {
         return match ($this) {
-            self::ViewConversations => 'Conversaciones',
+            self::ViewConversations => 'Leads y conversaciones',
+            self::ManageLeads => 'Editar leads',
             self::ViewActions => 'Acciones',
             self::ViewStats => 'Estadísticas',
             self::ViewFullPhone => 'Teléfonos completos',

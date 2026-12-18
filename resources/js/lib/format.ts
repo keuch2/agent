@@ -92,3 +92,14 @@ export function formatDuration(ms: number | null): string {
 export function formatCredits(value: number): string {
     return value.toLocaleString('es-PY', { maximumFractionDigits: 1 });
 }
+
+/** A calendar date (YYYY-MM-DD, no time zone) as "20/12/2026". */
+export function formatDate(value: string | null): string {
+    if (!value) {
+        return '—';
+    }
+
+    const [year, month, day] = value.split('-');
+
+    return `${day}/${month}/${year}`;
+}

@@ -67,6 +67,7 @@ function viewerOf(Tenant $tenant, array $agents, array $abilities = []): User
             'agent_id' => $agent->id,
             'user_id' => $user->id,
             'can_view_conversations' => true,
+            'can_manage_leads' => true,
             'can_view_actions' => true,
             'can_view_stats' => true,
             'can_view_full_phone' => true,

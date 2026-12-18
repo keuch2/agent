@@ -33,6 +33,7 @@ type TenantUser = {
 
 type Ability =
     | 'can_view_conversations'
+    | 'can_manage_leads'
     | 'can_view_actions'
     | 'can_view_stats'
     | 'can_view_full_phone'
@@ -44,6 +45,7 @@ type Option = { value: string; label: string };
 
 const DEFAULT_ABILITIES: Record<Ability, boolean> = {
     can_view_conversations: true,
+    can_manage_leads: false,
     can_view_actions: true,
     can_view_stats: true,
     can_view_full_phone: false,
