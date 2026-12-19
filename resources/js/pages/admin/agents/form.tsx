@@ -25,6 +25,8 @@ type Props = {
         tenant_id: number;
         name: string;
         workflow_id: string;
+        waba_id: string | null;
+        has_meta_token: boolean;
         status: string;
         phone_numbers: PhoneNumber[];
     };
@@ -193,6 +195,49 @@ export default function AgentForm({ agent, tenants, statuses }: Props) {
                                 >
                                     <Plus /> Agregar número
                                 </Button>
+                            </div>
+
+                            <Separator />
+                            <Heading
+                                variant="small"
+                                title="Plantillas y difusiones de WhatsApp"
+                                description="Cuenta de WhatsApp Business del número (WABA ID, en WhatsApp Manager → Configuración de la cuenta) y un token de usuario del sistema con los permisos whatsapp_business_management y whatsapp_business_messaging. Sin estos datos, el agente no puede crear plantillas ni enviar difusiones."
+                            />
+                            <div className="grid gap-6 sm:grid-cols-2">
+                                <div className="grid gap-2">
+                                    <Label htmlFor="waba_id">WABA ID</Label>
+                                    <Input
+                                        id="waba_id"
+                                        name="waba_id"
+                                        defaultValue={agent?.waba_id ?? ''}
+                                        inputMode="numeric"
+                                        className="font-mono"
+                                        autoComplete="off"
+                                    />
+                                    <InputError message={errors.waba_id} />
+                                </div>
+                                <div className="grid gap-2">
+                                    <Label htmlFor="meta_token">
+                                        Token de Meta
+                                    </Label>
+                                    <Input
+                                        id="meta_token"
+                                        name="meta_token"
+                                        type="password"
+                                        placeholder={
+                                            agent?.has_meta_token
+                                                ? 'Guardado. Escribí uno nuevo para cambiarlo'
+                                                : undefined
+                                        }
+                                        autoComplete="new-password"
+                                    />
+                                    <p className="text-xs text-muted-foreground">
+                                        Se guarda cifrado y no se vuelve a
+                                        mostrar. Si borrás el WABA ID, se borra
+                                        también el token.
+                                    </p>
+                                    <InputError message={errors.meta_token} />
+                                </div>
                             </div>
 
                             <Button disabled={processing}>

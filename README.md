@@ -94,3 +94,17 @@ Créditos de IA (una vez, antes del primer deploy con la función):
 1. En la base `agentes`: aplicar de nuevo `deploy/agentes-schema.sql` del proyecto n8n (crea `consumos`, `consumo_control` y `cupos_credito`) y, como superusuario, `GRANT INSERT, UPDATE, DELETE ON cupos_credito TO portal_lector;` (los `SELECT` ya los cubre el `ALTER DEFAULT PRIVILEGES`; si la tabla la creó otro rol, también `GRANT SELECT ON consumos, consumo_control, cupos_credito TO portal_lector;`).
 2. Desplegar el portal. No hay migraciones: el cupo vive en `tenants.settings`.
 3. `php artisan agents:sync-credit-quotas` en el servidor (con el `PHP_INI_SCAN_DIR` de siempre) para copiar los cupos existentes.
+
+### Difusiones de WhatsApp (desde 2026-12-19)
+
+Sección "Difusiones WhatsApp": plantillas de Meta, envío de una plantilla a todos los leads o a un grupo por etiquetas, y resultados (entregado, leído, respondió, sentimiento de la respuesta). Para activarla en el servidor:
+
+1. En la base `agentes`: aplicar de nuevo `deploy/agentes-schema.sql` del proyecto n8n (crea `estados_mensaje`) y, como superusuario, `GRANT INSERT ON n8n_chat_histories TO portal_lector; GRANT USAGE ON SEQUENCE n8n_chat_histories_id_seq TO portal_lector;` (el portal guarda en la memoria del agente el mensaje que envió). Si la tabla la creó otro rol, también `GRANT SELECT ON estados_mensaje TO portal_lector;`.
+2. En n8n: `Entrada WhatsApp` con el parche `bin/parche-estados.py` y publicada (guarda los estados de los mensajes). Sin esto las difusiones se envían, pero quedan en "Enviado".
+3. `bash bin/deploy.sh` (corre la migración `create_broadcasts_tables`).
+4. En `.env` del servidor: `ANTHROPIC_API_KEY` para el análisis de las respuestas (opcional) y `php artisan config:cache`.
+5. En `/admin/agents`, en cada agente: **WABA ID** y **token de Meta** (usuario del sistema con `whatsapp_business_management` y `whatsapp_business_messaging`).
+6. En Usuarios, dar el permiso "Difusiones de WhatsApp" a los lectores que lo necesiten (los administradores de la empresa ya lo tienen).
+
+Meta cobra cada mensaje de plantilla entregado, según la categoría y el país del destinatario, a la cuenta de WhatsApp Business del cliente.
+

@@ -68,7 +68,7 @@ class AgentController extends Controller
     public function store(AgentRequest $request, AuditLogger $audit, SyncCreditQuota $syncQuota): RedirectResponse
     {
         $agent = DB::transaction(function () use ($request): Agent {
-            $agent = Agent::query()->create($request->safe()->only(['tenant_id', 'name', 'workflow_id', 'status']));
+            $agent = Agent::query()->create($this->attributes($request));
             $this->syncPhoneNumbers($agent, $request->validated('phone_numbers'));
 
             return $agent;
@@ -87,7 +87,8 @@ class AgentController extends Controller
 
         return Inertia::render('admin/agents/form', [
             ...$this->formOptions(),
-            'agent' => $agent->only(['id', 'tenant_id', 'name', 'workflow_id']) + [
+            'agent' => $agent->only(['id', 'tenant_id', 'name', 'workflow_id', 'waba_id']) + [
+                'has_meta_token' => filled($agent->meta_token),
                 'status' => $agent->status->value,
                 'phone_numbers' => $agent->phoneNumbers->map(fn (AgentPhoneNumber $n) => $n->only(['phone_number_id', 'display_phone']))->values(),
             ],
@@ -99,7 +100,7 @@ class AgentController extends Controller
         $previousTenantId = $agent->tenant_id;
 
         DB::transaction(function () use ($request, $agent): void {
-            $agent->fill($request->safe()->only(['tenant_id', 'name', 'workflow_id', 'status']));
+            $agent->fill($this->attributes($request));
 
             // Moving an agent to another tenant revokes the old tenant's access.
             if ($agent->isDirty('tenant_id')) {
@@ -115,6 +116,25 @@ class AgentController extends Controller
         $this->syncQuota($syncQuota, $previousTenantId, $agent->tenant_id);
 
         return back();
+    }
+
+    /**
+     * The Meta token is write-only: an empty field keeps the stored one, and
+     * removing the WABA ID removes it.
+     *
+     * @return array<string, mixed>
+     */
+    private function attributes(AgentRequest $request): array
+    {
+        $values = $request->safe()->only(['tenant_id', 'name', 'workflow_id', 'status', 'waba_id']);
+
+        if ($request->filled('meta_token')) {
+            $values['meta_token'] = $request->validated('meta_token');
+        } elseif (blank($values['waba_id'] ?? null)) {
+            $values['meta_token'] = null;
+        }
+
+        return $values;
     }
 
     /**

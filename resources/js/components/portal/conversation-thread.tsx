@@ -3,6 +3,7 @@ import {
     Bot,
     CircleAlert,
     Mail,
+    Megaphone,
     PauseCircle,
     UserRoundCheck,
 } from 'lucide-react';
@@ -15,6 +16,7 @@ export type Message = {
     author: 'agent' | 'contact';
     text: string;
     handover: string | null;
+    broadcast?: boolean;
     at: string | null;
 };
 
@@ -144,8 +146,17 @@ export function ConversationThread({
                                             {item.message.author ===
                                                 'agent' && (
                                                 <span className="mb-0.5 flex items-center gap-1 text-xs opacity-75">
-                                                    <Bot className="size-3" />{' '}
-                                                    Agente
+                                                    {item.message.broadcast ? (
+                                                        <>
+                                                            <Megaphone className="size-3" />{' '}
+                                                            Difusión
+                                                        </>
+                                                    ) : (
+                                                        <>
+                                                            <Bot className="size-3" />{' '}
+                                                            Agente
+                                                        </>
+                                                    )}
                                                 </span>
                                             )}
                                             <p className="break-words whitespace-pre-wrap">

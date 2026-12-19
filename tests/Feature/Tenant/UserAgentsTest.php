@@ -14,7 +14,7 @@ beforeEach(function () {
 
 function abilities(array $overrides = []): array
 {
-    return ['can_view_conversations' => true, 'can_manage_leads' => false, 'can_view_actions' => true, 'can_view_stats' => true, 'can_view_full_phone' => false, 'can_export' => false, ...$overrides];
+    return ['can_view_conversations' => true, 'can_manage_leads' => false, 'can_manage_broadcasts' => false, 'can_view_actions' => true, 'can_view_stats' => true, 'can_view_full_phone' => false, 'can_export' => false, ...$overrides];
 }
 
 it('lets a tenant admin choose the agents a viewer can see', function () {

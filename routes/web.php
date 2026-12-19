@@ -5,9 +5,11 @@ use App\Http\Controllers\Admin\MailSettingsController;
 use App\Http\Controllers\Admin\SupportModeController;
 use App\Http\Controllers\Admin\TenantController;
 use App\Http\Controllers\Portal\ActionController;
+use App\Http\Controllers\Portal\BroadcastController;
 use App\Http\Controllers\Portal\DashboardController;
 use App\Http\Controllers\Portal\LeadController;
 use App\Http\Controllers\Portal\LeadStageController;
+use App\Http\Controllers\Portal\TemplateController;
 use App\Http\Controllers\Tenant\UserController;
 use Illuminate\Support\Facades\Route;
 
@@ -22,11 +24,32 @@ Route::middleware(['auth', 'tenant'])->group(function () {
     Route::get('leads/export-conversations', [LeadController::class, 'exportConversations'])->name('leads.export-conversations');
     Route::get('leads/{lead}', [LeadController::class, 'show'])->whereNumber('lead')->name('leads.show');
     Route::put('leads/{lead}', [LeadController::class, 'update'])->whereNumber('lead')->name('leads.update');
+    Route::post('leads', [LeadController::class, 'store'])->name('leads.store');
+    Route::post('leads/bulk', [LeadController::class, 'bulk'])->name('leads.bulk');
+    Route::delete('leads/{lead}', [LeadController::class, 'destroy'])->whereNumber('lead')->name('leads.destroy');
+    Route::put('leads/{lead}/tags', [LeadController::class, 'tags'])->whereNumber('lead')->name('leads.tags');
+    Route::delete('lead-tags/{tag}', [LeadController::class, 'destroyTag'])->whereNumber('tag')->name('lead-tags.destroy');
     Route::put('agents/{agent}/lead-stages', [LeadStageController::class, 'update'])->whereNumber('agent')->name('lead-stages.update');
 
     // The Conversations tab became Leads: old links keep working.
     Route::redirect('conversations', '/leads')->name('conversations.index');
     Route::get('conversations/{conversation}', [LeadController::class, 'fromConversation'])->whereNumber('conversation')->name('conversations.show');
+
+    // WhatsApp broadcasts: Meta templates and mass sends to leads.
+    Route::prefix('broadcasts')->name('broadcasts.')->group(function () {
+        Route::get('templates', [TemplateController::class, 'index'])->name('templates.index');
+        Route::get('templates/create', [TemplateController::class, 'create'])->name('templates.create');
+        Route::post('templates', [TemplateController::class, 'store'])->name('templates.store');
+        Route::post('templates/sync', [TemplateController::class, 'sync'])->name('templates.sync');
+        Route::delete('templates/{template}', [TemplateController::class, 'destroy'])->whereNumber('template')->name('templates.destroy');
+
+        Route::get('/', [BroadcastController::class, 'index'])->name('index');
+        Route::get('create', [BroadcastController::class, 'create'])->name('create');
+        Route::post('/', [BroadcastController::class, 'store'])->name('store');
+        Route::get('{broadcast}', [BroadcastController::class, 'show'])->whereNumber('broadcast')->name('show');
+        Route::post('{broadcast}/cancel', [BroadcastController::class, 'cancel'])->whereNumber('broadcast')->name('cancel');
+        Route::post('{broadcast}/resume', [BroadcastController::class, 'resume'])->whereNumber('broadcast')->name('resume');
+    });
 
     Route::get('actions', [ActionController::class, 'index'])->name('actions.index');
     Route::get('actions/export', [ActionController::class, 'export'])->name('actions.export');

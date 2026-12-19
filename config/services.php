@@ -35,4 +35,15 @@ return [
         ],
     ],
 
+    // Graph API: WhatsApp templates and broadcasts (token and WABA per agent).
+    'meta' => [
+        'graph_version' => env('META_GRAPH_VERSION', 'v23.0'),
+    ],
+
+    // Sentiment of the replies to a broadcast. Without a key they stay unclassified.
+    'anthropic' => [
+        'key' => env('ANTHROPIC_API_KEY'),
+        'sentiment_model' => env('ANTHROPIC_SENTIMENT_MODEL', 'claude-haiku-5-5'),
+    ],
+
 ];

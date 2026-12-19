@@ -20,6 +20,7 @@ export type Auth = {
         viewStats?: boolean;
         viewConversations?: boolean;
         viewActions?: boolean;
+        manageBroadcasts?: boolean;
     };
 };
 

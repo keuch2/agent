@@ -9,10 +9,13 @@ use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 /**
  * A contact of an agent, as a CRM card. Created by SyncLeads from the n8n
- * memory (one per agent and contact); the team fills in the rest.
+ * memory (one per agent and contact) or by hand; the team fills in the rest
+ * and classifies it with tags. A deleted lead comes back if it writes again.
  *
  * @property int $id
  * @property int $tenant_id
@@ -33,13 +36,15 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property CarbonImmutable|null $last_message_at
  * @property int $message_count
  * @property bool $handed_over
+ * @property string $source agent (wrote to the agent) or manual (created by the team)
+ * @property CarbonImmutable|null $deleted_at
  * @property CarbonImmutable|null $created_at
  * @property CarbonImmutable|null $updated_at
  */
 #[Fillable(['name', 'email', 'contact_phone', 'company', 'interest', 'notes', 'next_follow_up_on', 'lead_stage_id', 'owner_id'])]
 class Lead extends Model
 {
-    use BelongsToTenant;
+    use BelongsToTenant, SoftDeletes;
 
     /** Fields the team edits, in the order of the card. */
     public const array EDITABLE = ['name', 'email', 'contact_phone', 'company', 'interest', 'notes', 'next_follow_up_on', 'lead_stage_id', 'owner_id'];
@@ -78,6 +83,22 @@ class Lead extends Model
     public function owner(): BelongsTo
     {
         return $this->belongsTo(User::class, 'owner_id');
+    }
+
+    /**
+     * @return BelongsToMany<LeadTag, $this>
+     */
+    public function tags(): BelongsToMany
+    {
+        return $this->belongsToMany(LeadTag::class, 'lead_lead_tag')->orderBy('name');
+    }
+
+    /**
+     * Only WhatsApp contacts can receive a broadcast.
+     */
+    public function isWhatsApp(): bool
+    {
+        return ctype_digit($this->telefono);
     }
 
     public function displayName(): ?string

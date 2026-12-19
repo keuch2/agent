@@ -47,4 +47,20 @@ final class PhoneFormatter
 
         return '+'.substr($digits, 0, 4).' ••• '.substr($digits, -3);
     }
+
+    /**
+     * A phone typed by a person as WhatsApp expects it: digits with the
+     * country code, no "+". A local Paraguayan mobile ("0981 123 456") gets
+     * its 595. Null if it cannot be a phone number.
+     */
+    public static function normalize(string $phone): ?string
+    {
+        $digits = preg_replace('/\D/', '', $phone) ?? '';
+
+        if (strlen($digits) === 10 && str_starts_with($digits, '09')) {
+            $digits = '595'.substr($digits, 1);
+        }
+
+        return strlen($digits) >= 10 && strlen($digits) <= 15 && ! str_starts_with($digits, '0') ? $digits : null;
+    }
 }

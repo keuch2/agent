@@ -8,13 +8,16 @@ use Illuminate\Database\ConnectionInterface;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Read-only access to the n8n "agentes" database (connection `agentes`):
+ * Access to the n8n "agentes" database (connection `agentes`), read-only
+ * except for the broadcast messages written into the agents' memory:
  *
  *  - n8n_chat_histories: agent memory, one row per message; session_id is
  *    "phone_number_id:telefono" and message->>'type' is human or ai.
  *  - pausas: contacts handed over to a person (agent silent until `hasta`).
  *  - contactos: WhatsApp profile name of each contact.
  *  - eventos: replies (with delay), handover alerts, messages while paused.
+ *  - estados_mensaje: delivery statuses of the messages sent (sent, delivered,
+ *    read, failed), by Meta message ID.
  *
  * Handovers are read from the ##DERIVAR## marker that the agent writes at the
  * end of its reply, which the memory keeps; that covers the whole history.
@@ -30,6 +33,9 @@ final class AgentData
 
     /** Message text: n8n stores it in content (older versions in data.content). */
     private const string TEXT = "COALESCE(h.message->>'content', h.message->'data'->>'content')";
+
+    /** Messages the portal wrote for a broadcast are not part of the agent's work. */
+    private const string NOT_BROADCAST = "COALESCE(h.message->'additional_kwargs'->>'difusion', '') = ''";
 
     /** Event types shown as actions, besides handovers. */
     public const array ACTION_EVENTS = ['aviso_email', 'aviso_whatsapp', 'mensaje_en_pausa', 'no_texto'];
@@ -69,7 +75,7 @@ final class AgentData
      * received (null if the reply did not hand over).
      *
      * @param  list<string>  $phoneNumberIds  the numbers of one agent
-     * @return list<array{id: int, author: string, text: string, handover: string|null, at: string|null}>
+     * @return list<array{id: int, author: string, text: string, handover: string|null, broadcast: bool, at: string|null}>
      */
     public function messages(array $phoneNumberIds, string $telefono): array
     {
@@ -79,7 +85,8 @@ final class AgentData
 
         $sessions = array_map(fn (string $pid) => $pid.':'.$telefono, $phoneNumberIds);
         $rows = $this->db()->select('
-            SELECT h.id, h.message->>\'type\' AS tipo, '.self::TEXT.' AS texto, h.creado
+            SELECT h.id, h.message->>\'type\' AS tipo, '.self::TEXT.' AS texto, h.creado,
+                   h.message->\'additional_kwargs\'->>\'difusion\' AS difusion
               FROM n8n_chat_histories h
              WHERE h.session_id = ANY(CAST(? AS text[]))
              ORDER BY h.creado, h.id
@@ -93,6 +100,7 @@ final class AgentData
                 'author' => $row->tipo === 'ai' ? 'agent' : 'contact',
                 'text' => $text,
                 'handover' => $handover,
+                'broadcast' => $row->difusion !== null && $row->difusion !== '',
                 'at' => $row->creado === null ? null : (string) $row->creado,
             ];
         }, $rows));
@@ -280,7 +288,8 @@ final class AgentData
                   FROM n8n_chat_histories h, p
                  WHERE split_part(h.session_id, ':', 1) = ANY(p.pids)
                    AND h.creado >= p.desde AND h.creado < p.hasta
-            )";
+                   AND ".self::NOT_BROADCAST.'
+            )';
 
         $totals = (array) $this->db()->selectOne("{$params}{$messages}
             SELECT count(DISTINCT session_id) AS conversations,
@@ -449,6 +458,79 @@ final class AgentData
         ", [$this->pgArray($known)]);
 
         return array_values(array_map(fn ($r) => ['phone_number_id' => (string) $r->pid, 'conversations' => (int) $r->conversaciones, 'last_message' => (string) $r->ultimo], $rows));
+    }
+
+    /**
+     * Writes a broadcast message into the agent's memory, so the agent has
+     * the context when the contact replies and the lead's history shows it.
+     * Needs INSERT on n8n_chat_histories for the portal's role.
+     */
+    public function recordBroadcastMessage(string $phoneNumberId, string $telefono, string $text, int $broadcastId): void
+    {
+        $this->db()->statement("
+            INSERT INTO n8n_chat_histories (session_id, message)
+            VALUES (?, jsonb_build_object('type', 'ai', 'content', CAST(? AS text), 'tool_calls', '[]'::jsonb,
+                    'additional_kwargs', jsonb_build_object('difusion', CAST(? AS text)),
+                    'response_metadata', '{}'::jsonb, 'invalid_tool_calls', '[]'::jsonb))
+        ", [$phoneNumberId.':'.$telefono, $text, (string) $broadcastId]);
+    }
+
+    /**
+     * Delivery statuses Meta reported for the given message IDs (table
+     * estados_mensaje, written by n8n's WhatsApp entry workflow).
+     *
+     * @param  list<string>  $wamids
+     * @return list<array{wamid: string, estado: string, momento: string, codigo: int|null, error: string|null}>
+     */
+    public function messageStatuses(array $wamids): array
+    {
+        if ($wamids === []) {
+            return [];
+        }
+
+        $rows = $this->db()->select("
+            SELECT wamid, estado, momento, (error->>'code')::int AS codigo,
+                   COALESCE(error->'error_data'->>'details', error->>'message', error->>'title') AS error
+              FROM estados_mensaje
+             WHERE wamid = ANY(CAST(? AS text[]))
+        ", [$this->pgArray($wamids)]);
+
+        return array_values(array_map(fn ($r) => [
+            'wamid' => (string) $r->wamid,
+            'estado' => (string) $r->estado,
+            'momento' => (string) $r->momento,
+            'codigo' => $r->codigo === null ? null : (int) $r->codigo,
+            'error' => $r->error === null ? null : (string) $r->error,
+        ], $rows));
+    }
+
+    /**
+     * First message each contact wrote after the given time, keyed by
+     * "phone_number_id:telefono" (the n8n session).
+     *
+     * @param  array<string, string>  $since  session => ISO time
+     * @return array<string, array{texto: string, creado: string}>
+     */
+    public function firstRepliesAfter(array $since): array
+    {
+        if ($since === []) {
+            return [];
+        }
+
+        $rows = $this->db()->select('
+            SELECT DISTINCT ON (h.session_id) h.session_id, '.self::TEXT." AS texto, h.creado
+              FROM n8n_chat_histories h
+              JOIN unnest(CAST(? AS text[]), CAST(? AS timestamptz[])) AS s(session_id, desde) ON s.session_id = h.session_id
+             WHERE h.message->>'type' = 'human' AND h.creado > s.desde
+             ORDER BY h.session_id, h.creado, h.id
+        ", [$this->pgArray(array_keys($since)), $this->pgArray(array_values($since))]);
+
+        $replies = [];
+        foreach ($rows as $row) {
+            $replies[(string) $row->session_id] = ['texto' => (string) $row->texto, 'creado' => (string) $row->creado];
+        }
+
+        return $replies;
     }
 
     /**

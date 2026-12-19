@@ -67,6 +67,7 @@ class HandleInertiaRequests extends Middleware
             'manageUsers' => $user->can('viewAny', User::class),
             'viewStats' => $access->grantsWith($user, AgentAbility::ViewStats)->isNotEmpty(),
             'viewConversations' => $access->grantsWith($user, AgentAbility::ViewConversations)->isNotEmpty(),
+            'manageBroadcasts' => $access->grantsWith($user, AgentAbility::ManageBroadcasts)->isNotEmpty(),
             'viewActions' => $access->grantsWith($user, AgentAbility::ViewActions)->isNotEmpty(),
         ];
     }

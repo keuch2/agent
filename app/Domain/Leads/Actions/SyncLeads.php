@@ -12,7 +12,8 @@ use Illuminate\Support\Facades\DB;
  * Turns every contact of the agents into a lead and refreshes what comes from
  * n8n (profile name, first and last message, count, handover). New leads
  * enter the agent's first stage with the profile name as their name. What
- * the team filled in is never touched.
+ * the team filled in is never touched. A lead the team deleted comes back
+ * when the contact has a message newer than the deletion.
  *
  * It runs before the leads are listed or opened, so it needs no scheduler:
  * the n8n memory is the source of truth and this only copies a summary.
@@ -114,7 +115,8 @@ final class SyncLeads
                    first_message_at = EXCLUDED.first_message_at,
                    last_message_at = EXCLUDED.last_message_at,
                    message_count = EXCLUDED.message_count,
-                   handed_over = EXCLUDED.handed_over
+                   handed_over = EXCLUDED.handed_over,
+                   deleted_at = CASE WHEN EXCLUDED.last_message_at > leads.deleted_at THEN NULL ELSE leads.deleted_at END
              WHERE (leads.profile_name, leads.conversation_id, leads.first_message_at, leads.last_message_at, leads.message_count, leads.handed_over)
                    IS DISTINCT FROM
                    (COALESCE(EXCLUDED.profile_name, leads.profile_name), EXCLUDED.conversation_id, EXCLUDED.first_message_at,

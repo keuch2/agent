@@ -1,0 +1,359 @@
+<?php
+
+use App\Domain\Agents\Models\Agent;
+use App\Domain\Broadcasts\Models\Broadcast;
+use App\Domain\Broadcasts\Models\BroadcastRecipient;
+use App\Domain\Broadcasts\Models\WhatsappTemplate;
+use App\Domain\Broadcasts\Support\SentimentClassifier;
+use App\Domain\Leads\Models\Lead;
+use App\Domain\Leads\Models\LeadTag;
+use App\Domain\Tenancy\Models\Tenant;
+use App\Domain\Tenancy\TenantContext;
+use Illuminate\Http\Client\Request as HttpRequest;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Inertia\Testing\AssertableInertia as Assert;
+
+const PID = '111000111';
+
+beforeEach(function () {
+    $this->tenant = Tenant::factory()->create();
+    $this->agent = agentFor($this->tenant, PID);
+    $this->admin = tenantUser($this->tenant);
+    $this->other = Tenant::factory()->create();
+    agentFor($this->other, '222000222', 'Otro');
+    $this->otherAdmin = tenantUser($this->other);
+    $this->viewer = viewerOf($this->tenant, [$this->agent], ['can_manage_leads' => false]);
+    $this->broadcaster = viewerOf($this->tenant, [$this->agent], ['can_manage_broadcasts' => true]);
+
+    (new Agent)->setConnection(TenantContext::ADMIN_CONNECTION)->newQuery()->whereKey($this->agent->id)
+        ->update(['waba_id' => '900100', 'meta_token' => encrypt('token-de-prueba', false)]);
+
+    Http::preventStrayRequests();
+});
+
+/**
+ * A lead of the test agent, created like the team would (manual).
+ *
+ * @param  list<string>  $tags
+ */
+function leadWith(Tenant $tenant, Agent $agent, string $telefono, ?string $name = null, array $tags = []): Lead
+{
+    return asTenant($tenant, function () use ($agent, $telefono, $name, $tags): Lead {
+        $lead = (new Lead)->forceFill(['agent_id' => $agent->id, 'telefono' => $telefono, 'name' => $name, 'source' => 'manual']);
+        $lead->save();
+        $lead->tags()->syncWithPivotValues(LeadTag::idsFor($tags), ['tenant_id' => $lead->tenant_id]);
+
+        return $lead;
+    });
+}
+
+function approvedTemplate(Tenant $tenant, Agent $agent, string $body = 'Hola {{1}}, tenemos una promo para vos.'): WhatsappTemplate
+{
+    return asTenant($tenant, fn () => WhatsappTemplate::query()->create([
+        'agent_id' => $agent->id, 'meta_id' => '555', 'name' => 'promo', 'language' => 'es', 'category' => 'MARKETING',
+        'status' => 'APPROVED', 'components' => [['type' => 'BODY', 'text' => $body]],
+    ]));
+}
+
+/**
+ * @param  array<string, mixed>  $overrides
+ * @return array<string, mixed>
+ */
+function broadcastPayload(Agent $agent, WhatsappTemplate $template, int $expected, array $overrides = []): array
+{
+    return [
+        'agent_id' => $agent->id, 'template_id' => $template->id, 'phone_number_id' => PID, 'name' => 'Promo de prueba',
+        'tags' => [], 'match' => 'any', 'exclude' => [],
+        'header_variables' => [], 'body_variables' => [['source' => 'first_name', 'value' => 'cliente']],
+        'media_url' => null, 'expected' => $expected, ...$overrides,
+    ];
+}
+
+function fakeMetaSend(): void
+{
+    $n = 0;
+    Http::fake(['graph.facebook.com/*/'.PID.'/messages' => function () use (&$n) {
+        return Http::response(['messages' => [['id' => 'wamid.TEST'.(++$n)]]]);
+    }]);
+}
+
+function messageStatus(string $wamid, string $status, ?array $error = null): void
+{
+    DB::connection('agentes')->table('estados_mensaje')->insert([
+        'wamid' => $wamid, 'estado' => $status, 'phone_number_id' => PID, 'telefono' => '0',
+        'momento' => now()->toIso8601String(), 'error' => $error === null ? null : json_encode($error),
+    ]);
+}
+
+// ---------------------------------------------------------------- leads
+
+it('creates a lead by hand with a normalized WhatsApp number and tags', function () {
+    $this->actingAs($this->admin)
+        ->post('/leads', ['agent_id' => $this->agent->id, 'telefono' => '0981 123 456', 'name' => 'Ana', 'tags' => ['VIP', 'vip', 'Asunción']])
+        ->assertRedirect();
+
+    $lead = asTenant($this->tenant, fn () => Lead::query()->with('tags')->sole());
+    expect($lead->telefono)->toBe('595981123456')
+        ->and($lead->source)->toBe('manual')
+        ->and($lead->lead_stage_id)->not->toBeNull()
+        ->and($lead->tags->pluck('name')->all())->toBe(['Asunción', 'VIP']);
+
+    $this->post('/leads', ['agent_id' => $this->agent->id, 'telefono' => '123'])->assertSessionHasErrors('telefono');
+});
+
+it('filters leads by tag and tags or deletes them in bulk', function () {
+    $a = leadWith($this->tenant, $this->agent, '595981000001', 'Ana', ['VIP']);
+    $b = leadWith($this->tenant, $this->agent, '595981000002', 'Beto');
+    $c = leadWith($this->tenant, $this->agent, '595981000003', 'Caro');
+    $vip = asTenant($this->tenant, fn () => LeadTag::query()->sole());
+
+    $this->actingAs($this->admin)->get('/leads?tag='.$vip->id)
+        ->assertInertia(fn (Assert $page) => $page->where('leads.total', 1)->where('leads.data.0.name', 'Ana')->where('tags.0.count', 1));
+
+    $this->post('/leads/bulk', ['action' => 'add_tag', 'tag' => 'Frío', 'ids' => [$b->id, $c->id]])->assertRedirect();
+    expect(asTenant($this->tenant, fn () => $b->tags()->pluck('name')->all()))->toBe(['Frío']);
+
+    $frio = asTenant($this->tenant, fn () => LeadTag::query()->where('name', 'Frío')->sole());
+    $this->post('/leads/bulk', ['action' => 'delete', 'all' => true, 'filters' => ['tag' => $frio->id]])->assertRedirect();
+
+    expect(asTenant($this->tenant, fn () => Lead::query()->pluck('name')->all()))->toBe(['Ana'])
+        ->and($a->fresh())->not->toBeNull();
+});
+
+it('brings a deleted lead back when the contact writes again', function () {
+    n8nMessage(PID, '595981000009', 'human', 'Hola', now()->subDay()->toIso8601String());
+    $this->actingAs($this->admin)->get('/leads')->assertInertia(fn (Assert $page) => $page->where('leads.total', 1));
+
+    $lead = asTenant($this->tenant, fn () => Lead::query()->sole());
+    $this->delete('/leads/'.$lead->id)->assertRedirect('/leads');
+    $this->get('/leads')->assertInertia(fn (Assert $page) => $page->where('leads.total', 0));
+
+    n8nMessage(PID, '595981000009', 'human', 'Hola de nuevo', now()->addMinute()->toIso8601String());
+    $this->get('/leads')->assertInertia(fn (Assert $page) => $page->where('leads.total', 1));
+});
+
+it('does not let a viewer without the ability edit leads in bulk, nor reach another tenant', function () {
+    $lead = leadWith($this->tenant, $this->agent, '595981000001', 'Ana');
+    $this->actingAs($this->viewer)->post('/leads/bulk', ['action' => 'delete', 'ids' => [$lead->id]])->assertForbidden();
+    $this->actingAs($this->viewer)->post('/leads', ['agent_id' => $this->agent->id, 'telefono' => '595981000002'])->assertForbidden();
+
+    $this->actingAs($this->otherAdmin)->post('/leads/bulk', ['action' => 'delete', 'ids' => [$lead->id]])->assertRedirect();
+
+    expect(asTenant($this->tenant, fn () => Lead::query()->count()))->toBe(1);
+});
+
+// ------------------------------------------------------------ templates
+
+it('requires the broadcasts ability for the whole section', function () {
+    foreach (['/broadcasts', '/broadcasts/create', '/broadcasts/templates', '/broadcasts/templates/create'] as $url) {
+        $this->actingAs($this->viewer)->get($url)->assertForbidden();
+    }
+
+    $this->actingAs($this->broadcaster)->get('/broadcasts')->assertOk();
+});
+
+it('submits a template to Meta and keeps it as pending', function () {
+    Http::fake(['graph.facebook.com/*/900100/message_templates' => Http::response(['id' => '777', 'status' => 'PENDING', 'category' => 'MARKETING'])]);
+
+    $this->actingAs($this->admin)->post('/broadcasts/templates', [
+        'agent_id' => $this->agent->id, 'name' => 'promo_verano', 'language' => 'es', 'category' => 'MARKETING',
+        'header' => 'Promo', 'body' => 'Hola {{1}}, mirá esta promo.', 'examples' => ['Juan'], 'footer' => 'Mister Co.',
+        'buttons' => [['type' => 'QUICK_REPLY', 'text' => 'Me interesa'], ['type' => 'URL', 'text' => 'Ver', 'url' => 'https://example.com/promo']],
+    ])->assertRedirect('/broadcasts/templates');
+
+    Http::assertSent(function (HttpRequest $request) {
+        $components = collect($request['components'])->keyBy('type');
+
+        return $request->hasHeader('Authorization', 'Bearer token-de-prueba')
+            && $request['name'] === 'promo_verano'
+            && $components['BODY']['example'] === ['body_text' => [['Juan']]]
+            && $components['BUTTONS']['buttons'][1] === ['type' => 'URL', 'text' => 'Ver', 'url' => 'https://example.com/promo'];
+    });
+
+    $template = asTenant($this->tenant, fn () => WhatsappTemplate::query()->sole());
+    expect($template->status)->toBe('PENDING')->and($template->meta_id)->toBe('777');
+});
+
+it('validates the template before bothering Meta and shows Meta rejections', function () {
+    $base = ['agent_id' => $this->agent->id, 'name' => 'promo', 'language' => 'es', 'category' => 'MARKETING'];
+
+    $this->actingAs($this->admin)
+        ->post('/broadcasts/templates', [...$base, 'body' => 'Hola {{2}}, promo.', 'examples' => ['a', 'b']])->assertSessionHasErrors('body');
+    $this->post('/broadcasts/templates', [...$base, 'body' => '{{1}} hola', 'examples' => ['a']])->assertSessionHasErrors('body');
+    $this->post('/broadcasts/templates', [...$base, 'body' => 'Hola {{1}}, promo.', 'examples' => []])->assertSessionHasErrors('examples');
+    $this->post('/broadcasts/templates', [...$base, 'name' => 'Promo Verano', 'body' => 'Hola'])->assertSessionHasErrors('name');
+
+    Http::fake(['graph.facebook.com/*' => Http::response(['error' => ['message' => 'Invalid parameter', 'code' => 100, 'error_user_title' => 'Idioma', 'error_user_msg' => 'Ya existe contenido en este idioma']], 400)]);
+    $this->post('/broadcasts/templates', [...$base, 'body' => 'Hola, promo.'])->assertSessionHasErrors(['meta' => 'Meta no aceptó la plantilla. Idioma: Ya existe contenido en este idioma']);
+
+    expect(asTenant($this->tenant, fn () => WhatsappTemplate::query()->count()))->toBe(0);
+});
+
+it('syncs the templates from Meta: new, changed and deleted', function () {
+    $old = approvedTemplate($this->tenant, $this->agent);
+    asTenant($this->tenant, fn () => WhatsappTemplate::query()->create([
+        'agent_id' => $this->agent->id, 'name' => 'en_revision', 'language' => 'es', 'category' => 'MARKETING', 'status' => 'PENDING', 'components' => [],
+    ]));
+
+    Http::fake(['graph.facebook.com/*/900100/message_templates*' => Http::response(['data' => [
+        ['id' => '1', 'name' => 'en_revision', 'language' => 'es', 'status' => 'REJECTED', 'category' => 'MARKETING', 'rejected_reason' => 'INVALID_FORMAT', 'components' => [['type' => 'BODY', 'text' => 'Hola']]],
+        ['id' => '2', 'name' => 'con_imagen', 'language' => 'es', 'status' => 'APPROVED', 'category' => 'UTILITY', 'components' => [['type' => 'HEADER', 'format' => 'IMAGE'], ['type' => 'BODY', 'text' => 'Tu pedido {{1}} salió.']]],
+    ]])]);
+
+    $this->actingAs($this->admin)->get('/broadcasts/templates')->assertInertia(fn (Assert $page) => $page
+        ->has('templates', 2)
+        ->where('templates', fn ($templates) => collect($templates)->contains(fn ($t) => $t['name'] === 'en_revision' && $t['status'] === 'REJECTED' && str_contains((string) $t['rejected_reason'], 'formato'))
+            && collect($templates)->contains(fn ($t) => $t['name'] === 'con_imagen' && $t['variables'] === ['header' => 0, 'body' => 1, 'media' => 'image'] && $t['unsupported'] === null)));
+
+    expect(asTenant($this->tenant, fn () => WhatsappTemplate::query()->find($old->id)))->toBeNull();
+});
+
+// ----------------------------------------------------------- broadcasts
+
+it('sends a template to the WhatsApp leads of the chosen tags', function () {
+    $template = approvedTemplate($this->tenant, $this->agent);
+    leadWith($this->tenant, $this->agent, '595981000001', 'Ana Gómez', ['VIP']);
+    leadWith($this->tenant, $this->agent, '595981000002', null, ['VIP']);
+    leadWith($this->tenant, $this->agent, '595981000003', 'Caro', ['VIP', 'No molestar']);
+    leadWith($this->tenant, $this->agent, '595981000004', 'Dani');
+    leadWith($this->tenant, $this->agent, 'fb-12345', 'Facu', ['VIP']);
+    [$vip, $no] = asTenant($this->tenant, fn () => [LeadTag::query()->where('name', 'VIP')->sole()->id, LeadTag::query()->where('name', 'No molestar')->sole()->id]);
+    fakeMetaSend();
+
+    $this->actingAs($this->admin)->get("/broadcasts/create?agent={$this->agent->id}&tags[]={$vip}&exclude[]={$no}")
+        ->assertInertia(fn (Assert $page) => $page->where('audience.count', 2)->has('templates', 1));
+
+    $this->post('/broadcasts', broadcastPayload($this->agent, $template, 3, ['tags' => [$vip], 'exclude' => [$no]]))
+        ->assertSessionHasErrors('expected');
+    $this->post('/broadcasts', broadcastPayload($this->agent, $template, 2, ['tags' => [$vip], 'exclude' => [$no]]))
+        ->assertRedirect();
+
+    $broadcast = asTenant($this->tenant, fn () => Broadcast::query()->sole());
+    $recipients = asTenant($this->tenant, fn () => BroadcastRecipient::query()->orderBy('telefono')->get());
+
+    expect($broadcast->status)->toBe(Broadcast::COMPLETED)->and($broadcast->total)->toBe(2)
+        ->and($recipients->pluck('telefono')->all())->toBe(['595981000001', '595981000002'])
+        ->and($recipients->pluck('status')->unique()->all())->toBe(['sent'])
+        ->and($recipients->pluck('wamid')->filter()->count())->toBe(2);
+
+    Http::assertSent(fn (HttpRequest $r) => $r['to'] === '595981000001' && $r['template']['name'] === 'promo'
+        && $r['template']['components'] === [['type' => 'body', 'parameters' => [['type' => 'text', 'text' => 'Ana']]]]);
+    Http::assertSent(fn (HttpRequest $r) => $r['to'] === '595981000002' && $r['template']['components'][0]['parameters'][0]['text'] === 'cliente');
+
+    // The agent's memory has the message, marked as a broadcast.
+    $memory = DB::connection('agentes')->table('n8n_chat_histories')->where('session_id', PID.':595981000001')->sole();
+    $message = json_decode($memory->message, true);
+    expect($message['type'])->toBe('ai')
+        ->and($message['content'])->toBe('Hola Ana, tenemos una promo para vos.')
+        ->and($message['additional_kwargs']['difusion'])->toBe((string) $broadcast->id);
+});
+
+it('marks a recipient as failed and stops the broadcast on an account error', function () {
+    $template = approvedTemplate($this->tenant, $this->agent);
+    leadWith($this->tenant, $this->agent, '595981000001', 'Ana');
+    leadWith($this->tenant, $this->agent, '595981000002', 'Beto');
+    leadWith($this->tenant, $this->agent, '595981000003', 'Caro');
+
+    Http::fake(['graph.facebook.com/*' => Http::sequence()
+        ->push(['error' => ['message' => '(#131026) Message undeliverable', 'code' => 131026]], 400)
+        ->push(['error' => ['message' => 'Error validating access token', 'code' => 190]], 401)
+        ->push(['messages' => [['id' => 'wamid.B']]])
+        ->push(['messages' => [['id' => 'wamid.C']]])]);
+
+    $this->actingAs($this->admin)->post('/broadcasts', broadcastPayload($this->agent, $template, 3))->assertRedirect();
+
+    $broadcast = asTenant($this->tenant, fn () => Broadcast::query()->sole());
+    $statuses = fn () => asTenant($this->tenant, fn () => BroadcastRecipient::query()->orderBy('telefono')->pluck('status')->all());
+    expect($broadcast->status)->toBe(Broadcast::FAILED)->and($broadcast->error)->toContain('access token')
+        ->and($statuses())->toBe(['failed', 'pending', 'pending']);
+
+    $this->post("/broadcasts/{$broadcast->id}/resume")->assertRedirect();
+    expect($broadcast->fresh()->status)->toBe(Broadcast::COMPLETED)->and($statuses())->toBe(['failed', 'sent', 'sent']);
+});
+
+it('reads statuses and replies from n8n and groups the leads by result', function () {
+    $template = approvedTemplate($this->tenant, $this->agent);
+    foreach (['595981000001' => 'Ana', '595981000002' => 'Beto', '595981000003' => 'Caro', '595981000004' => 'Dani'] as $telefono => $name) {
+        leadWith($this->tenant, $this->agent, $telefono, $name);
+    }
+    fakeMetaSend();
+    $this->app->instance(SentimentClassifier::class, new class extends SentimentClassifier
+    {
+        public function isConfigured(): bool
+        {
+            return true;
+        }
+
+        protected function request(string $prompt): array
+        {
+            preg_match_all('/"id": (\d+),\s+"respuesta": "([^"]*)"/', $prompt, $m, PREG_SET_ORDER);
+
+            return ['resultados' => array_map(fn ($r) => ['id' => (int) $r[1], 'sentimiento' => str_contains($r[2], 'interesa') ? 'positive' : 'negative'], $m)];
+        }
+    });
+
+    $this->actingAs($this->admin)->post('/broadcasts', broadcastPayload($this->agent, $template, 4))->assertRedirect();
+    $broadcast = asTenant($this->tenant, fn () => Broadcast::query()->sole());
+    $wamid = asTenant($this->tenant, fn () => BroadcastRecipient::query()->pluck('wamid', 'telefono'));
+
+    messageStatus($wamid['595981000001'], 'sent');
+    messageStatus($wamid['595981000001'], 'delivered');
+    messageStatus($wamid['595981000001'], 'read');
+    messageStatus($wamid['595981000002'], 'delivered');
+    messageStatus($wamid['595981000003'], 'failed', ['code' => 131026, 'title' => 'Message undeliverable', 'error_data' => ['details' => 'El número no tiene WhatsApp']]);
+    n8nMessage(PID, '595981000001', 'human', 'Me interesa, ¿precio?', now()->addMinute()->toIso8601String());
+    n8nMessage(PID, '595981000001', 'ai', 'Te cuento…', now()->addMinutes(2)->toIso8601String());
+    n8nMessage(PID, '595981000004', 'human', 'No me escriban más', now()->addMinute()->toIso8601String());
+
+    $this->get("/broadcasts/{$broadcast->id}")->assertInertia(fn (Assert $page) => $page
+        ->where('broadcast.counts.total', 4)
+        ->where('broadcast.counts.delivered', 3)   // Ana, Beto and Dani (who replied)
+        ->where('broadcast.counts.read', 2)
+        ->where('broadcast.counts.failed', 1)
+        ->where('broadcast.counts.replied', 2)
+        ->where('broadcast.counts.positive', 1)
+        ->where('broadcast.counts.negative', 1));
+
+    $this->get("/broadcasts/{$broadcast->id}?result=failed")->assertInertia(fn (Assert $page) => $page
+        ->where('recipients.total', 1)->where('recipients.data.0.name', 'Caro')
+        ->where('recipients.data.0.error', 'El número no tiene WhatsApp')->where('recipients.data.0.error_code', 131026));
+
+    $this->get("/leads?broadcast={$broadcast->id}&result=negative")
+        ->assertInertia(fn (Assert $page) => $page->where('leads.total', 1)->where('leads.data.0.name', 'Dani')->where('broadcast.name', 'Promo de prueba'));
+
+    // "Group and delete the leads the broadcast failed for".
+    $this->post('/leads/bulk', ['action' => 'delete', 'all' => true, 'filters' => ['broadcast' => $broadcast->id, 'result' => 'failed']])->assertRedirect();
+    $this->post('/leads/bulk', ['action' => 'add_tag', 'tag' => 'Leyó la promo', 'all' => true, 'filters' => ['broadcast' => $broadcast->id, 'result' => 'read']])->assertRedirect();
+
+    expect(asTenant($this->tenant, fn () => Lead::query()->orderBy('name')->pluck('name')->all()))->toBe(['Ana', 'Beto', 'Dani'])
+        ->and(asTenant($this->tenant, fn () => LeadTag::query()->where('name', 'Leyó la promo')->sole()->leads()->orderBy('name')->pluck('name')->all()))->toBe(['Ana', 'Dani']);
+
+    $this->get('/broadcasts')->assertInertia(fn (Assert $page) => $page
+        ->where('broadcasts.data.0.counts.read', 2)
+        ->where('engagement.2.kind', 'always_failed')->where('engagement.2.count', 0));
+});
+
+it('keeps broadcast messages out of the agent statistics', function () {
+    $yesterday = now()->subDay()->toIso8601String();
+    n8nMessage(PID, '595981000001', 'human', 'Hola', $yesterday);
+    DB::connection('agentes')->table('n8n_chat_histories')->insert([
+        'session_id' => PID.':595981000002',
+        'message' => json_encode(['type' => 'ai', 'content' => 'Promo', 'additional_kwargs' => ['difusion' => '1']]),
+        'creado' => $yesterday,
+    ]);
+
+    $this->actingAs($this->admin)->get('/dashboard')
+        ->assertInertia(fn (Assert $page) => $page->where('totals.conversations', 1)->where('totals.replies', 0));
+});
+
+it('does not show broadcasts of another tenant', function () {
+    $template = approvedTemplate($this->tenant, $this->agent, 'Hola, promo.');
+    leadWith($this->tenant, $this->agent, '595981000001', 'Ana');
+    fakeMetaSend();
+    $this->actingAs($this->admin)->post('/broadcasts', broadcastPayload($this->agent, $template, 1, ['body_variables' => []]))->assertRedirect();
+    $broadcast = asTenant($this->tenant, fn () => Broadcast::query()->sole());
+
+    $this->actingAs($this->otherAdmin)->get("/broadcasts/{$broadcast->id}")->assertNotFound();
+    $this->get('/broadcasts')->assertInertia(fn (Assert $page) => $page->where('broadcasts.total', 0));
+});

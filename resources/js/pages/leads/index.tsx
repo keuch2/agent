@@ -1,26 +1,56 @@
-import { Form, Head, Link } from '@inertiajs/react';
+import { Form, Head, Link, router } from '@inertiajs/react';
 import {
     CalendarClock,
     Download,
     PauseCircle,
+    Plus,
     Search,
     Settings2,
+    Tags,
+    Trash2,
     UserRound,
     UsersRound,
 } from 'lucide-react';
 import { useState } from 'react';
+import InputError from '@/components/input-error';
+import { NativeSelect } from '@/components/native-select';
 import Heading from '@/components/heading';
 import { EmptyState } from '@/components/portal/empty-state';
 import { FilterSelect } from '@/components/portal/filter-select';
 import { FunnelDialog, stageClass } from '@/components/portal/funnel-dialog';
 import type { Stage } from '@/components/portal/funnel-dialog';
+import { LeadBulkActions } from '@/components/portal/lead-bulk-actions';
 import { Pagination } from '@/components/portal/pagination';
+import { TagsField } from '@/components/portal/tags-field';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { formatDate, formatDateTime, formatRelative } from '@/lib/format';
+import { Label } from '@/components/ui/label';
+import {
+    formatDate,
+    formatDateTime,
+    formatNumber,
+    formatRelative,
+} from '@/lib/format';
 import { cn } from '@/lib/utils';
-import { exportConversations, exportMethod, index, show } from '@/routes/leads';
+import { show as showBroadcast } from '@/routes/broadcasts';
+import { destroy as destroyTag } from '@/routes/lead-tags';
+import {
+    exportConversations,
+    exportMethod,
+    index,
+    show,
+    store,
+} from '@/routes/leads';
 import type { AgentOption, Option, Paginated } from '@/types';
 
 type Row = {
@@ -30,6 +60,7 @@ type Row = {
     agent: string | null;
     company: string | null;
     stage: Stage | null;
+    tags: { id: number; name: string }[];
     owner: string | null;
     last_at: string | null;
     messages: number;
@@ -45,7 +76,13 @@ type Filters = {
     status: string | null;
     owner: string | null;
     stage: number | null;
+    tag: number | null;
+    broadcast: number | null;
+    result: string | null;
+    engagement: string | null;
 };
+
+type TagOption = { id: number; name: string; count: number };
 
 type Props = {
     leads: Paginated<Row>;
@@ -57,6 +94,11 @@ type Props = {
     canExport: boolean;
     canManageFunnels: boolean;
     stageKinds: Option[];
+    tags: TagOption[];
+    broadcast: { id: number; name: string } | null;
+    results: Record<string, string>;
+    engagements: Record<string, string>;
+    manageableAgents: AgentOption[];
 };
 
 const STATUSES = [
@@ -74,6 +116,198 @@ function query(filters: Filters, change: Partial<Filters>) {
     );
 }
 
+function NewLeadDialog({
+    agents,
+    tags,
+    open,
+    onClose,
+}: {
+    agents: AgentOption[];
+    tags: string[];
+    open: boolean;
+    onClose: () => void;
+}) {
+    const [leadTags, setLeadTags] = useState<string[]>([]);
+
+    return (
+        <Dialog open={open} onOpenChange={(value) => !value && onClose()}>
+            <DialogContent className="sm:max-w-md">
+                <DialogHeader>
+                    <DialogTitle>Nuevo lead</DialogTitle>
+                    <DialogDescription>
+                        Una persona que todavía no le escribió al agente. Con su
+                        WhatsApp podés incluirla en una difusión; si después
+                        escribe, la conversación queda en esta misma ficha.
+                    </DialogDescription>
+                </DialogHeader>
+                <Form
+                    action={store.url()}
+                    method="post"
+                    transform={(data) => ({ ...data, tags: leadTags })}
+                    className="space-y-4"
+                >
+                    {({ processing, errors }) => (
+                        <>
+                            {agents.length > 1 ? (
+                                <div className="grid gap-1.5">
+                                    <Label htmlFor="new_agent_id">Agente</Label>
+                                    <NativeSelect
+                                        id="new_agent_id"
+                                        name="agent_id"
+                                        options={agents.map((a) => ({
+                                            value: a.id,
+                                            label: a.name,
+                                        }))}
+                                    />
+                                    <InputError message={errors.agent_id} />
+                                </div>
+                            ) : (
+                                <input
+                                    type="hidden"
+                                    name="agent_id"
+                                    value={agents[0]?.id}
+                                />
+                            )}
+                            <div className="grid gap-1.5">
+                                <Label htmlFor="new_telefono">WhatsApp</Label>
+                                <Input
+                                    id="new_telefono"
+                                    name="telefono"
+                                    type="tel"
+                                    placeholder="0981 123 456 o 595981123456"
+                                    autoComplete="off"
+                                    required
+                                />
+                                <InputError message={errors.telefono} />
+                            </div>
+                            <div className="grid gap-1.5">
+                                <Label htmlFor="new_name">Nombre</Label>
+                                <Input
+                                    id="new_name"
+                                    name="name"
+                                    autoComplete="off"
+                                />
+                                <InputError message={errors.name} />
+                            </div>
+                            <div className="grid grid-cols-2 gap-3">
+                                <div className="grid gap-1.5">
+                                    <Label htmlFor="new_email">Email</Label>
+                                    <Input
+                                        id="new_email"
+                                        name="email"
+                                        type="email"
+                                        autoComplete="off"
+                                    />
+                                    <InputError message={errors.email} />
+                                </div>
+                                <div className="grid gap-1.5">
+                                    <Label htmlFor="new_company">Empresa</Label>
+                                    <Input
+                                        id="new_company"
+                                        name="company"
+                                        autoComplete="off"
+                                    />
+                                    <InputError message={errors.company} />
+                                </div>
+                            </div>
+                            <div className="grid gap-1.5">
+                                <Label htmlFor="new_tags">Etiquetas</Label>
+                                <TagsField
+                                    id="new_tags"
+                                    value={leadTags}
+                                    onChange={setLeadTags}
+                                    suggestions={tags}
+                                />
+                            </div>
+                            <DialogFooter>
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    onClick={onClose}
+                                >
+                                    Cancelar
+                                </Button>
+                                <Button disabled={processing}>
+                                    Crear lead
+                                </Button>
+                            </DialogFooter>
+                        </>
+                    )}
+                </Form>
+            </DialogContent>
+        </Dialog>
+    );
+}
+
+function TagsDialog({
+    tags,
+    open,
+    onClose,
+}: {
+    tags: TagOption[];
+    open: boolean;
+    onClose: () => void;
+}) {
+    return (
+        <Dialog open={open} onOpenChange={(value) => !value && onClose()}>
+            <DialogContent className="sm:max-w-md">
+                <DialogHeader>
+                    <DialogTitle>Etiquetas</DialogTitle>
+                    <DialogDescription>
+                        Las etiquetas se crean al ponérselas a un lead (en su
+                        ficha o seleccionando varios en la lista). Borrar una
+                        etiqueta no borra sus leads.
+                    </DialogDescription>
+                </DialogHeader>
+                {tags.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">
+                        Todavía no hay etiquetas.
+                    </p>
+                ) : (
+                    <ul className="max-h-80 divide-y overflow-y-auto">
+                        {tags.map((tag) => (
+                            <li
+                                key={tag.id}
+                                className="flex items-center gap-2 py-1.5"
+                            >
+                                <Link
+                                    href={index({ query: { tag: tag.id } })}
+                                    onClick={onClose}
+                                    className="flex-1 truncate text-sm hover:underline"
+                                >
+                                    {tag.name}
+                                </Link>
+                                <span className="text-sm text-muted-foreground tabular-nums">
+                                    {formatNumber(tag.count)}
+                                </span>
+                                <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    aria-label={`Borrar la etiqueta ${tag.name}`}
+                                    onClick={() => {
+                                        if (
+                                            confirm(
+                                                `¿Borrar la etiqueta "${tag.name}"? Sus ${tag.count} leads se quedan sin ella.`,
+                                            )
+                                        ) {
+                                            router.delete(
+                                                destroyTag.url(tag.id),
+                                                { preserveScroll: true },
+                                            );
+                                        }
+                                    }}
+                                >
+                                    <Trash2 />
+                                </Button>
+                            </li>
+                        ))}
+                    </ul>
+                )}
+            </DialogContent>
+        </Dialog>
+    );
+}
+
 export default function LeadsIndex({
     leads,
     agents,
@@ -84,14 +318,35 @@ export default function LeadsIndex({
     canExport,
     canManageFunnels,
     stageKinds,
+    tags,
+    broadcast,
+    results,
+    engagements,
+    manageableAgents,
 }: Props) {
     const [editingFunnel, setEditingFunnel] = useState(false);
+    const [creating, setCreating] = useState(false);
+    const [managingTags, setManagingTags] = useState(false);
+    const [selected, setSelected] = useState<number[]>([]);
+    const [everything, setEverything] = useState(false);
+    const canManage = manageableAgents.length > 0;
+    const tagNames = tags.map((t) => t.name);
+    const pageIds = leads.data.map((row) => row.id);
+    const pageSelected =
+        pageIds.length > 0 && pageIds.every((id) => selected.includes(id));
+    const clearSelection = () => {
+        setSelected([]);
+        setEverything(false);
+    };
     const filtered = Boolean(
         filters.q ||
         filters.status ||
         filters.agent ||
         filters.owner ||
-        filters.stage,
+        filters.stage ||
+        filters.tag ||
+        filters.broadcast ||
+        filters.engagement,
     );
     const total = funnel.reduce((sum, s) => sum + s.count, 0);
 
@@ -105,8 +360,24 @@ export default function LeadsIndex({
                         description="Cada persona que le escribe a tu agente, con su ficha y sus conversaciones"
                     />
                     <div className="flex flex-wrap gap-2">
+                        {canManage && (
+                            <>
+                                <Button onClick={() => setCreating(true)}>
+                                    <Plus /> Nuevo lead
+                                </Button>
+                                <Button
+                                    variant="outline"
+                                    onClick={() => setManagingTags(true)}
+                                >
+                                    <Tags /> Etiquetas
+                                </Button>
+                            </>
+                        )}
                         {funnelAgent && canManageFunnels && (
-                            <Button onClick={() => setEditingFunnel(true)}>
+                            <Button
+                                variant="outline"
+                                onClick={() => setEditingFunnel(true)}
+                            >
                                 <Settings2 /> Editar embudo
                             </Button>
                         )}
@@ -195,7 +466,69 @@ export default function LeadsIndex({
                         placeholder="Todos"
                         options={STATUSES}
                     />
+                    {tags.length > 0 && (
+                        <FilterSelect
+                            name="tag"
+                            label="Etiqueta"
+                            value={filters.tag}
+                            placeholder="Cualquier etiqueta"
+                            options={tags.map((t) => ({
+                                value: t.id,
+                                label: `${t.name} (${t.count})`,
+                            }))}
+                        />
+                    )}
                 </div>
+
+                {(broadcast || filters.engagement) && (
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border bg-muted/40 px-4 py-3 text-sm">
+                        <span className="flex-1">
+                            {broadcast ? (
+                                <>
+                                    Leads de la difusión{' '}
+                                    <Link
+                                        href={showBroadcast(broadcast.id)}
+                                        className="font-medium underline underline-offset-2"
+                                    >
+                                        {broadcast.name}
+                                    </Link>
+                                    {filters.result && (
+                                        <>
+                                            {' '}
+                                            con resultado{' '}
+                                            <strong>
+                                                {results[filters.result]}
+                                            </strong>
+                                        </>
+                                    )}
+                                    .
+                                </>
+                            ) : (
+                                <>
+                                    Según todas las difusiones:{' '}
+                                    <strong>
+                                        {engagements[filters.engagement ?? '']}
+                                    </strong>
+                                    .
+                                </>
+                            )}{' '}
+                            Seleccioná todos para etiquetarlos como grupo o
+                            borrarlos.
+                        </span>
+                        <Link
+                            href={index({
+                                query: query(filters, {
+                                    broadcast: null,
+                                    result: null,
+                                    engagement: null,
+                                }),
+                            })}
+                            className="underline underline-offset-2"
+                        >
+                            Quitar este filtro
+                        </Link>
+                    </div>
+                )}
 
                 {funnelAgent ? (
                     <div className="flex flex-wrap items-center gap-2">
@@ -267,100 +600,228 @@ export default function LeadsIndex({
                         }
                     />
                 ) : (
-                    <ul className="divide-y overflow-hidden rounded-xl border bg-card">
-                        {leads.data.map((row) => (
-                            <li key={row.id}>
-                                <Link
-                                    href={show(row.id)}
-                                    className="flex items-start gap-3 px-4 py-3 transition-colors hover:bg-muted/40"
-                                >
-                                    <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-full bg-muted">
-                                        <UserRound className="size-4 text-muted-foreground" />
-                                    </span>
-                                    <span className="min-w-0 flex-1">
-                                        <span className="flex flex-wrap items-baseline gap-x-2">
-                                            <span className="font-medium">
-                                                {row.name ?? row.phone}
-                                            </span>
-                                            {row.name && (
-                                                <span className="text-sm text-muted-foreground tabular-nums">
-                                                    {row.phone}
-                                                </span>
-                                            )}
-                                            {row.company && (
-                                                <span className="text-sm text-muted-foreground">
-                                                    · {row.company}
-                                                </span>
-                                            )}
+                    <>
+                        {canManage && (
+                            <div className="flex min-h-9 flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+                                <label className="flex items-center gap-2">
+                                    <Checkbox
+                                        checked={pageSelected}
+                                        onCheckedChange={(checked) => {
+                                            setEverything(false);
+                                            setSelected(
+                                                checked === true
+                                                    ? [
+                                                          ...new Set([
+                                                              ...selected,
+                                                              ...pageIds,
+                                                          ]),
+                                                      ]
+                                                    : selected.filter(
+                                                          (id) =>
+                                                              !pageIds.includes(
+                                                                  id,
+                                                              ),
+                                                      ),
+                                            );
+                                        }}
+                                    />
+                                    Seleccionar esta página
+                                </label>
+                                {(selected.length > 0 || everything) && (
+                                    <>
+                                        <span className="text-muted-foreground tabular-nums">
+                                            {everything
+                                                ? `Los ${formatNumber(leads.total)} leads de este filtro`
+                                                : `${formatNumber(selected.length)} seleccionados`}
                                         </span>
-                                        <span className="mt-1.5 flex flex-wrap gap-1.5">
-                                            {row.stage && (
-                                                <Badge
-                                                    variant="outline"
-                                                    className={stageClass(
-                                                        row.stage.kind,
-                                                    )}
+                                        {!everything &&
+                                            leads.total > selected.length && (
+                                                <button
+                                                    type="button"
+                                                    className="underline underline-offset-2"
+                                                    onClick={() =>
+                                                        setEverything(true)
+                                                    }
                                                 >
-                                                    {row.stage.name}
-                                                </Badge>
+                                                    Seleccionar los{' '}
+                                                    {formatNumber(leads.total)}{' '}
+                                                    de este filtro
+                                                </button>
                                             )}
-                                            {agents.length > 1 && row.agent && (
-                                                <Badge variant="outline">
-                                                    {row.agent}
-                                                </Badge>
-                                            )}
-                                            {row.follow_up && (
-                                                <Badge
-                                                    variant="outline"
-                                                    className={cn(
-                                                        row.follow_up_due &&
-                                                            'border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-400',
-                                                    )}
-                                                >
-                                                    <CalendarClock />
-                                                    {formatDate(row.follow_up)}
-                                                </Badge>
-                                            )}
-                                            {row.handed_over && (
-                                                <Badge variant="secondary">
-                                                    Derivado
-                                                </Badge>
-                                            )}
-                                            {row.paused_until && (
-                                                <Badge
-                                                    variant="secondary"
-                                                    title={`El agente vuelve a responder el ${formatDateTime(row.paused_until)}`}
-                                                >
-                                                    <PauseCircle /> Con el
-                                                    equipo
-                                                </Badge>
-                                            )}
-                                        </span>
-                                    </span>
-                                    <span className="shrink-0 text-right text-xs text-muted-foreground">
-                                        <span
-                                            className="block"
-                                            title={formatDateTime(row.last_at)}
+                                        <LeadBulkActions
+                                            ids={everything ? null : selected}
+                                            count={
+                                                everything
+                                                    ? leads.total
+                                                    : selected.length
+                                            }
+                                            filters={filters}
+                                            tags={tagNames}
+                                            onDone={clearSelection}
+                                        />
+                                        <button
+                                            type="button"
+                                            className="text-muted-foreground underline underline-offset-2"
+                                            onClick={clearSelection}
                                         >
-                                            {formatRelative(row.last_at)}
+                                            Cancelar
+                                        </button>
+                                    </>
+                                )}
+                            </div>
+                        )}
+                        <ul className="divide-y overflow-hidden rounded-xl border bg-card">
+                            {leads.data.map((row) => (
+                                <li key={row.id} className="flex items-stretch">
+                                    {canManage && (
+                                        <label className="flex items-start pt-5 pl-4">
+                                            <Checkbox
+                                                checked={
+                                                    everything ||
+                                                    selected.includes(row.id)
+                                                }
+                                                disabled={everything}
+                                                aria-label={`Seleccionar a ${row.name ?? row.phone}`}
+                                                onCheckedChange={(checked) =>
+                                                    setSelected(
+                                                        checked === true
+                                                            ? [
+                                                                  ...selected,
+                                                                  row.id,
+                                                              ]
+                                                            : selected.filter(
+                                                                  (id) =>
+                                                                      id !==
+                                                                      row.id,
+                                                              ),
+                                                    )
+                                                }
+                                            />
+                                        </label>
+                                    )}
+                                    <Link
+                                        href={show(row.id)}
+                                        className="flex min-w-0 flex-1 items-start gap-3 px-4 py-3 transition-colors hover:bg-muted/40"
+                                    >
+                                        <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-full bg-muted">
+                                            <UserRound className="size-4 text-muted-foreground" />
                                         </span>
-                                        <span className="block tabular-nums">
-                                            {row.messages} msj.
-                                        </span>
-                                        {row.owner && (
-                                            <span className="mt-1 block max-w-32 truncate">
-                                                {row.owner}
+                                        <span className="min-w-0 flex-1">
+                                            <span className="flex flex-wrap items-baseline gap-x-2">
+                                                <span className="font-medium">
+                                                    {row.name ?? row.phone}
+                                                </span>
+                                                {row.name && (
+                                                    <span className="text-sm text-muted-foreground tabular-nums">
+                                                        {row.phone}
+                                                    </span>
+                                                )}
+                                                {row.company && (
+                                                    <span className="text-sm text-muted-foreground">
+                                                        · {row.company}
+                                                    </span>
+                                                )}
                                             </span>
-                                        )}
-                                    </span>
-                                </Link>
-                            </li>
-                        ))}
-                    </ul>
+                                            <span className="mt-1.5 flex flex-wrap gap-1.5">
+                                                {row.stage && (
+                                                    <Badge
+                                                        variant="outline"
+                                                        className={stageClass(
+                                                            row.stage.kind,
+                                                        )}
+                                                    >
+                                                        {row.stage.name}
+                                                    </Badge>
+                                                )}
+                                                {row.tags.map((tag) => (
+                                                    <Badge
+                                                        key={tag.id}
+                                                        variant="secondary"
+                                                    >
+                                                        {tag.name}
+                                                    </Badge>
+                                                ))}
+                                                {agents.length > 1 &&
+                                                    row.agent && (
+                                                        <Badge variant="outline">
+                                                            {row.agent}
+                                                        </Badge>
+                                                    )}
+                                                {row.follow_up && (
+                                                    <Badge
+                                                        variant="outline"
+                                                        className={cn(
+                                                            row.follow_up_due &&
+                                                                'border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-400',
+                                                        )}
+                                                    >
+                                                        <CalendarClock />
+                                                        {formatDate(
+                                                            row.follow_up,
+                                                        )}
+                                                    </Badge>
+                                                )}
+                                                {row.handed_over && (
+                                                    <Badge variant="secondary">
+                                                        Derivado
+                                                    </Badge>
+                                                )}
+                                                {row.paused_until && (
+                                                    <Badge
+                                                        variant="secondary"
+                                                        title={`El agente vuelve a responder el ${formatDateTime(row.paused_until)}`}
+                                                    >
+                                                        <PauseCircle /> Con el
+                                                        equipo
+                                                    </Badge>
+                                                )}
+                                            </span>
+                                        </span>
+                                        <span className="shrink-0 text-right text-xs text-muted-foreground">
+                                            <span
+                                                className="block"
+                                                title={formatDateTime(
+                                                    row.last_at,
+                                                )}
+                                            >
+                                                {formatRelative(row.last_at)}
+                                            </span>
+                                            <span className="block tabular-nums">
+                                                {row.messages > 0
+                                                    ? `${row.messages} msj.`
+                                                    : 'Sin mensajes'}
+                                            </span>
+                                            {row.owner && (
+                                                <span className="mt-1 block max-w-32 truncate">
+                                                    {row.owner}
+                                                </span>
+                                            )}
+                                        </span>
+                                    </Link>
+                                </li>
+                            ))}
+                        </ul>
+                    </>
                 )}
 
                 <Pagination page={leads} />
             </div>
+
+            {canManage && (
+                <>
+                    <NewLeadDialog
+                        agents={manageableAgents}
+                        tags={tagNames}
+                        open={creating}
+                        onClose={() => setCreating(false)}
+                    />
+                    <TagsDialog
+                        tags={tags}
+                        open={managingTags}
+                        onClose={() => setManagingTags(false)}
+                    />
+                </>
+            )}
 
             {funnelAgent && canManageFunnels && (
                 <FunnelDialog

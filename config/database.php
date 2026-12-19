@@ -86,6 +86,9 @@ return [
 
         'pgsql' => [
             'driver' => 'pgsql',
+            // Eloquent writes dates in UTC without offset: the session must agree,
+            // or timestamptz columns shift by the server's time zone.
+            'timezone' => 'UTC',
             'url' => env('DB_URL'),
             'host' => env('DB_HOST', '127.0.0.1'),
             'port' => env('DB_PORT', '5432'),
@@ -102,6 +105,9 @@ return [
         // Platform-wide access (superadmin panel, cross-tenant jobs). Role has BYPASSRLS.
         'pgsql_admin' => [
             'driver' => 'pgsql',
+            // Eloquent writes dates in UTC without offset: the session must agree,
+            // or timestamptz columns shift by the server's time zone.
+            'timezone' => 'UTC',
             'host' => env('DB_HOST', '127.0.0.1'),
             'port' => env('DB_PORT', '5432'),
             'database' => env('DB_DATABASE', 'laravel'),
@@ -117,6 +123,9 @@ return [
         // Schema owner. Only for migrations: php artisan migrate --database=pgsql_owner
         'pgsql_owner' => [
             'driver' => 'pgsql',
+            // Eloquent writes dates in UTC without offset: the session must agree,
+            // or timestamptz columns shift by the server's time zone.
+            'timezone' => 'UTC',
             'host' => env('DB_HOST', '127.0.0.1'),
             'port' => env('DB_PORT', '5432'),
             'database' => env('DB_DATABASE', 'laravel'),

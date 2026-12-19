@@ -5,6 +5,9 @@ import {
     LayoutGrid,
     ListChecks,
     Mail,
+    Megaphone,
+    MessageSquareText,
+    Send,
     Users,
     UsersRound,
 } from 'lucide-react';
@@ -22,6 +25,11 @@ import {
 } from '@/components/ui/sidebar';
 import { dashboard } from '@/routes';
 import { index as actionsIndex } from '@/routes/actions';
+import {
+    create as broadcastsCreate,
+    index as broadcastsIndex,
+} from '@/routes/broadcasts';
+import { index as templatesIndex } from '@/routes/broadcasts/templates';
 import { index as agentsIndex } from '@/routes/admin/agents';
 import { edit as mailSettings } from '@/routes/admin/settings/mail';
 import { index as tenantsIndex } from '@/routes/admin/tenants';
@@ -33,6 +41,7 @@ function navigation(auth: Auth): {
     label: string;
     home: NavItem['href'];
     items: NavItem[];
+    broadcasts?: NavItem[];
 } {
     if (auth.user.is_superadmin && !auth.tenant) {
         return {
@@ -70,7 +79,32 @@ function navigation(auth: Auth): {
         items.push({ title: 'Usuarios', href: usersIndex(), icon: Users });
     }
 
-    return { label: auth.tenant?.name ?? 'Empresa', home: dashboard(), items };
+    const broadcasts: NavItem[] | undefined = auth.can.manageBroadcasts
+        ? [
+              {
+                  title: 'Plantillas WhatsApp',
+                  href: templatesIndex(),
+                  icon: MessageSquareText,
+              },
+              {
+                  title: 'Realizar difusión',
+                  href: broadcastsCreate(),
+                  icon: Send,
+              },
+              {
+                  title: 'Difusiones anteriores',
+                  href: broadcastsIndex(),
+                  icon: Megaphone,
+              },
+          ]
+        : undefined;
+
+    return {
+        label: auth.tenant?.name ?? 'Empresa',
+        home: dashboard(),
+        items,
+        broadcasts,
+    };
 }
 
 export function AppSidebar() {
@@ -93,6 +127,12 @@ export function AppSidebar() {
 
             <SidebarContent>
                 <NavMain items={nav.items} label={nav.label} />
+                {nav.broadcasts && (
+                    <NavMain
+                        items={nav.broadcasts}
+                        label="Difusiones WhatsApp"
+                    />
+                )}
             </SidebarContent>
 
             <SidebarFooter>

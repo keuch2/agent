@@ -1,11 +1,13 @@
-import { Form, Head, Link } from '@inertiajs/react';
-import { ArrowLeft, UserRoundCheck } from 'lucide-react';
+import { Form, Head, Link, router } from '@inertiajs/react';
+import { ArrowLeft, Trash2, UserRoundCheck } from 'lucide-react';
+import { useState } from 'react';
 import LeadController from '@/actions/App/Http/Controllers/Portal/LeadController';
 import InputError from '@/components/input-error';
 import { NativeSelect } from '@/components/native-select';
 import { ConversationThread } from '@/components/portal/conversation-thread';
 import type { Event, Message } from '@/components/portal/conversation-thread';
 import { stageClass } from '@/components/portal/funnel-dialog';
+import { TagsField } from '@/components/portal/tags-field';
 import type { Stage } from '@/components/portal/funnel-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -13,7 +15,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { formatDateTime } from '@/lib/format';
 import { cn } from '@/lib/utils';
-import { index } from '@/routes/leads';
+import { destroy, index, tags as tagsRoute } from '@/routes/leads';
 
 type Lead = {
     id: number;
@@ -36,10 +38,13 @@ type Lead = {
     message_count: number;
     handed_over: boolean;
     paused_until: string | null;
+    source: 'agent' | 'manual';
+    tags: string[];
 };
 
 type Props = {
     lead: Lead;
+    allTags: string[];
     stages: Stage[];
     owners: { value: number; label: string }[];
     canEdit: boolean;
@@ -85,6 +90,7 @@ function Fact({ label, value }: { label: string; value: React.ReactNode }) {
 
 export default function LeadShow({
     lead,
+    allTags,
     stages,
     owners,
     canEdit,
@@ -94,6 +100,15 @@ export default function LeadShow({
 }: Props) {
     const title = lead.display_name ?? lead.phone;
     const stage = stages.find((s) => s.id === lead.lead_stage_id);
+    const [tags, setTags] = useState(lead.tags);
+    const saveTags = (next: string[]) => {
+        setTags(next);
+        router.put(
+            tagsRoute.url(lead.id),
+            { tags: next },
+            { preserveScroll: true, preserveState: true },
+        );
+    };
 
     return (
         <>
@@ -139,6 +154,21 @@ export default function LeadShow({
                         aria-label="Ficha del lead"
                         className="rounded-xl border bg-card p-4 lg:order-2"
                     >
+                        <h2 className="mb-3 font-medium">Etiquetas</h2>
+                        <div className="mb-5">
+                            {!canEdit && tags.length === 0 ? (
+                                <p className="text-sm text-muted-foreground">
+                                    Sin etiquetas.
+                                </p>
+                            ) : (
+                                <TagsField
+                                    value={tags}
+                                    onChange={saveTags}
+                                    suggestions={allTags}
+                                    disabled={!canEdit}
+                                />
+                            )}
+                        </div>
                         <h2 className="mb-3 font-medium">Ficha</h2>
                         <Form
                             {...LeadController.update.form(lead.id)}
@@ -322,7 +352,33 @@ export default function LeadShow({
                                 label="Derivado al equipo"
                                 value={lead.handed_over ? 'Sí' : 'No'}
                             />
+                            <Fact
+                                label="Origen"
+                                value={
+                                    lead.source === 'manual'
+                                        ? 'Cargado por el equipo'
+                                        : 'Le escribió al agente'
+                                }
+                            />
                         </dl>
+                        {canEdit && (
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                className="mt-3 text-destructive hover:text-destructive"
+                                onClick={() => {
+                                    if (
+                                        confirm(
+                                            '¿Borrar este lead? Deja de aparecer en la lista y en las difusiones. Si vuelve a escribirle al agente, reaparece.',
+                                        )
+                                    ) {
+                                        router.delete(destroy.url(lead.id));
+                                    }
+                                }}
+                            >
+                                <Trash2 /> Borrar lead
+                            </Button>
+                        )}
                     </section>
 
                     <section

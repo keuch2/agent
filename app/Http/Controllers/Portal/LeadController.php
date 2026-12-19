@@ -8,18 +8,27 @@ use App\Domain\Agents\Data\PhoneFormatter;
 use App\Domain\Agents\Enums\AgentAbility;
 use App\Domain\Agents\Models\Agent;
 use App\Domain\Audit\AuditLogger;
+use App\Domain\Broadcasts\Actions\SyncBroadcastResults;
+use App\Domain\Broadcasts\Models\Broadcast;
+use App\Domain\Broadcasts\Models\BroadcastRecipient;
+use App\Domain\Broadcasts\Support\LeadEngagement;
 use App\Domain\Leads\Actions\EnsureLeadStages;
 use App\Domain\Leads\Actions\SyncLeads;
 use App\Domain\Leads\Enums\LeadStageKind;
 use App\Domain\Leads\Models\Lead;
 use App\Domain\Leads\Models\LeadStage;
+use App\Domain\Leads\Models\LeadTag;
+use App\Domain\Tenancy\TenantContext;
+use App\Http\Requests\Portal\LeadBulkRequest;
 use App\Http\Requests\Portal\LeadRequest;
+use App\Http\Requests\Portal\LeadStoreRequest;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
 use RuntimeException;
@@ -35,7 +44,7 @@ class LeadController extends PortalController
 
     private const array STATUSES = ['handed_over', 'paused', 'follow_up'];
 
-    public function index(Request $request, AgentData $data, SyncLeads $sync, EnsureLeadStages $stages): Response
+    public function index(Request $request, AgentData $data, SyncLeads $sync, EnsureLeadStages $stages, SyncBroadcastResults $results): Response
     {
         $user = $this->user($request);
         $all = $this->access->grantsWith($user, AgentAbility::ViewConversations);
@@ -45,21 +54,15 @@ class LeadController extends PortalController
         $agents = $grants->map(fn (AgentGrant $g) => $g->agent)->values();
         $sync->handle($agents);
 
-        $pauses = $this->pauses($data, $grants);
-        $status = in_array($request->query('status'), self::STATUSES, true) ? (string) $request->query('status') : null;
-        $search = $request->string('q')->limit(100, '')->trim()->toString();
-        $owner = $request->query('owner');
-        $stageId = $request->integer('stage') ?: null;
+        $filters = $this->filters($request->query());
+        if ($filters['broadcast'] !== null || $filters['engagement'] !== null) {
+            $results->handle();
+        }
 
-        $query = Lead::query()->whereIn('agent_id', $grants->keys()->all());
-        $this->applySearch($query, $search, $grants, $data);
-        $this->applyStatus($query, $status, $pauses, $this->timezone($request));
-        match (true) {
-            $owner === 'me' => $query->where('owner_id', $user->id),
-            $owner === 'none' => $query->whereNull('owner_id'),
-            is_numeric($owner) => $query->where('owner_id', (int) $owner),
-            default => null,
-        };
+        $pauses = $this->pauses($data, $grants);
+        $query = $this->filtered($filters, $grants, $pauses, $data, $user, $this->timezone($request));
+        $stageId = $filters['stage'];
+        $search = $filters['q'];
 
         // The funnel is per agent: stage tabs only when one agent is shown.
         $funnelAgent = $agents->count() === 1 ? $agents->first() : null;
@@ -76,8 +79,8 @@ class LeadController extends PortalController
         }
 
         $today = CarbonImmutable::now($this->timezone($request))->toDateString();
-        $leads = $query->with(['stage', 'owner:id,name'])
-            ->orderByDesc('last_message_at')->orderByDesc('id')
+        $leads = $query->with(['stage', 'owner:id,name', 'tags:id,name'])
+            ->orderByRaw('last_message_at DESC NULLS LAST')->orderByDesc('id')
             ->paginate(self::PER_PAGE)->withQueryString()
             ->through(function (Lead $lead) use ($grants, $pauses, $today): array {
                 $grant = $grants->get($lead->agent_id);
@@ -89,6 +92,7 @@ class LeadController extends PortalController
                     'agent' => $grant?->agent->name,
                     'company' => $lead->company,
                     'stage' => $lead->stage?->toOption(),
+                    'tags' => $lead->tags->map(fn (LeadTag $t) => $t->only(['id', 'name']))->values(),
                     'owner' => $lead->owner?->name,
                     'last_at' => $lead->last_message_at?->toIso8601String(),
                     'messages' => $lead->message_count,
@@ -108,10 +112,19 @@ class LeadController extends PortalController
             'filters' => [
                 'agent' => $request->integer('agent') ?: null,
                 'q' => $search === '' ? null : $search,
-                'status' => $status,
-                'owner' => is_string($owner) && $owner !== '' ? $owner : null,
+                'status' => $filters['status'],
+                'owner' => $filters['owner'],
                 'stage' => $stageId,
+                'tag' => $filters['tag'],
+                'broadcast' => $filters['broadcast'],
+                'result' => $filters['result'],
+                'engagement' => $filters['engagement'],
             ],
+            'tags' => $this->tagOptions(),
+            'broadcast' => $filters['broadcast'] === null ? null : Broadcast::query()->whereIn('agent_id', $all->keys()->all())->find($filters['broadcast'])?->only(['id', 'name']),
+            'results' => BroadcastRecipient::RESULTS,
+            'engagements' => LeadEngagement::KINDS,
+            'manageableAgents' => $this->agentOptions($all->filter(fn (AgentGrant $g) => $g->allows(AgentAbility::ManageLeads))),
             'canExport' => $all->contains(fn (AgentGrant $g) => $g->allows(AgentAbility::Export)),
             'canManageFunnels' => $this->access->canManageFunnels($user),
             'stageKinds' => LeadStageKind::options(),
@@ -122,7 +135,7 @@ class LeadController extends PortalController
     {
         $grant = $this->leadGrant($request, $lead);
         $sync->handle(collect([$grant->agent]));
-        $lead->refresh()->load('stage');
+        $lead->refresh()->load(['stage', 'tags:id,name']);
 
         $pids = $grant->phoneNumberIds();
         $pause = collect($data->activePauses($pids))->firstWhere('telefono', $lead->telefono);
@@ -156,7 +169,10 @@ class LeadController extends PortalController
                 'message_count' => $lead->message_count,
                 'handed_over' => $lead->handed_over,
                 'paused_until' => $pause['hasta'] ?? null,
+                'source' => $lead->source,
+                'tags' => $lead->tags->pluck('name')->values(),
             ],
+            'allTags' => LeadTag::query()->orderBy('name')->pluck('name'),
             'stages' => LeadStage::query()->where('agent_id', $lead->agent_id)->orderBy('position')->get()
                 ->map(fn (LeadStage $s) => $s->toOption())->values(),
             'owners' => $this->owners(),
@@ -185,6 +201,142 @@ class LeadController extends PortalController
         $audit->recordChanges('lead.updated', $lead);
 
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Lead guardado.']);
+
+        return back();
+    }
+
+    /**
+     * A lead created by hand: a WhatsApp number the team wants to follow or
+     * include in broadcasts. If the contact already exists (even deleted),
+     * that lead is the one opened.
+     */
+    public function store(LeadStoreRequest $request, EnsureLeadStages $stages, AuditLogger $audit): RedirectResponse
+    {
+        $grant = $this->access->grant($this->user($request), $request->integer('agent_id'));
+        abort_unless($grant !== null && $grant->allows(AgentAbility::ManageLeads), 403);
+
+        $values = $request->validated();
+        $lead = Lead::withTrashed()->where('agent_id', $grant->agent->id)->where('telefono', $values['telefono'])->first();
+
+        if ($lead !== null && ! $lead->trashed()) {
+            Inertia::flash('toast', ['type' => 'warning', 'message' => 'Ese número ya era un lead: te lo abrimos.']);
+
+            return to_route('leads.show', $lead);
+        }
+
+        $lead ??= (new Lead)->forceFill([
+            'agent_id' => $grant->agent->id,
+            'telefono' => $values['telefono'],
+            'source' => 'manual',
+            'lead_stage_id' => $stages->handle(collect([$grant->agent]))[$grant->agent->id] ?? null,
+        ]);
+        $lead->forceFill(['deleted_at' => null])->fill(array_filter([
+            'name' => $values['name'] ?? null,
+            'email' => $values['email'] ?? null,
+            'company' => $values['company'] ?? null,
+        ]))->save();
+        $lead->tags()->syncWithPivotValues(LeadTag::idsFor($values['tags'] ?? []), ['tenant_id' => $lead->tenant_id], false);
+
+        $audit->record('lead.created', $lead);
+        Inertia::flash('toast', ['type' => 'success', 'message' => 'Lead creado.']);
+
+        return to_route('leads.show', $lead);
+    }
+
+    /**
+     * Deleting hides the lead (its conversations stay in n8n); it comes back
+     * if the contact writes again.
+     */
+    public function destroy(Request $request, Lead $lead, AuditLogger $audit): RedirectResponse
+    {
+        $grant = $this->leadGrant($request, $lead);
+        abort_unless($grant->allows(AgentAbility::ManageLeads), 403);
+
+        $lead->delete();
+        $audit->record('lead.deleted', $lead);
+        Inertia::flash('toast', ['type' => 'success', 'message' => 'Lead borrado.']);
+
+        return to_route('leads.index');
+    }
+
+    public function tags(Request $request, Lead $lead, AuditLogger $audit): RedirectResponse
+    {
+        $grant = $this->leadGrant($request, $lead);
+        abort_unless($grant->allows(AgentAbility::ManageLeads), 403);
+
+        /** @var array{tags?: list<string>} $values */
+        $values = $request->validate(['tags' => ['present', 'array', 'max:30'], 'tags.*' => ['string', 'max:40']]);
+        $lead->tags()->syncWithPivotValues(LeadTag::idsFor($values['tags'] ?? []), ['tenant_id' => $lead->tenant_id]);
+
+        $audit->record('lead.tagged', $lead, new: ['tags' => $lead->tags()->pluck('name')->all()]);
+        Inertia::flash('toast', ['type' => 'success', 'message' => 'Etiquetas guardadas.']);
+
+        return back();
+    }
+
+    /**
+     * Tags, untags or deletes many leads at once: the ones ticked, or every
+     * lead of the current filters (which is how the results of a broadcast
+     * become a group). Only leads of agents the user may edit are touched.
+     */
+    public function bulk(LeadBulkRequest $request, AgentData $data, AuditLogger $audit): RedirectResponse
+    {
+        $user = $this->user($request);
+        $input = (array) $request->validated('filters', []);
+        $grants = $this->access->grantsWith($user, AgentAbility::ViewConversations)
+            ->filter(fn (AgentGrant $g) => $g->allows(AgentAbility::ManageLeads));
+        if ((int) ($input['agent'] ?? 0) > 0) {
+            $grants = $grants->only([(int) $input['agent']]);
+        }
+        abort_if($grants->isEmpty(), 403);
+
+        $filters = $this->filters($input);
+        $query = $this->filtered($filters, $grants, $this->pauses($data, $grants), $data, $user, $this->timezone($request));
+        if ($filters['stage'] !== null) {
+            $query->where('lead_stage_id', $filters['stage']);
+        }
+        if (! $request->boolean('all')) {
+            $query->whereKey($request->validated('ids', []));
+        }
+
+        $action = $request->validated('action');
+        $ids = $query->pluck('leads.id')->all();
+        $tenantId = app(TenantContext::class)->idOrFail();
+
+        $message = DB::connection((new Lead)->getConnectionName())->transaction(function () use ($action, $ids, $request, $tenantId): string {
+            if ($action === 'delete') {
+                foreach (array_chunk($ids, 1000) as $chunk) {
+                    Lead::query()->whereKey($chunk)->delete();
+                }
+
+                return count($ids).' leads borrados.';
+            }
+
+            $tagId = LeadTag::idsFor([(string) $request->validated('tag')])[0];
+            $pivot = DB::connection((new Lead)->getConnectionName())->table('lead_lead_tag');
+
+            foreach (array_chunk($ids, 1000) as $chunk) {
+                $action === 'add_tag'
+                    ? $pivot->clone()->insertOrIgnore(array_map(fn (int $id) => ['tenant_id' => $tenantId, 'lead_id' => $id, 'lead_tag_id' => $tagId], $chunk))
+                    : $pivot->clone()->where('lead_tag_id', $tagId)->whereIn('lead_id', $chunk)->delete();
+            }
+
+            return $action === 'add_tag' ? count($ids).' leads etiquetados.' : 'Etiqueta quitada de '.count($ids).' leads.';
+        });
+
+        $audit->record('leads.bulk_'.$action, new: ['count' => count($ids), 'tag' => $request->validated('tag'), 'filters' => array_filter($input)]);
+        Inertia::flash('toast', ['type' => 'success', 'message' => $message]);
+
+        return back();
+    }
+
+    public function destroyTag(Request $request, LeadTag $tag, AuditLogger $audit): RedirectResponse
+    {
+        abort_unless($this->access->grantsWith($this->user($request), AgentAbility::ManageLeads)->isNotEmpty(), 403);
+
+        $tag->delete();
+        $audit->record('lead_tag.deleted', new: ['name' => $tag->name]);
+        Inertia::flash('toast', ['type' => 'success', 'message' => 'Etiqueta borrada. Los leads no se tocaron.']);
 
         return back();
     }
@@ -285,6 +437,80 @@ class LeadController extends PortalController
         $lead = Lead::query()->where('agent_id', $agent->id)->where('telefono', $found['telefono'])->firstOrFail();
 
         return to_route('leads.show', $lead);
+    }
+
+    /**
+     * The filters of the list, from the query string or from a bulk action.
+     *
+     * @param  array<array-key, mixed>  $input
+     * @return array{q: string, status: string|null, owner: string|null, stage: int|null, tag: int|null, broadcast: int|null, result: string|null, engagement: string|null}
+     */
+    private function filters(array $input): array
+    {
+        $string = fn (string $key): string => is_scalar($input[$key] ?? null) ? trim((string) $input[$key]) : '';
+        $int = fn (string $key): ?int => ctype_digit($string($key)) && (int) $string($key) > 0 ? (int) $string($key) : null;
+
+        return [
+            'q' => mb_substr($string('q'), 0, 100),
+            'status' => in_array($string('status'), self::STATUSES, true) ? $string('status') : null,
+            'owner' => $string('owner') === '' ? null : $string('owner'),
+            'stage' => $int('stage'),
+            'tag' => $int('tag'),
+            'broadcast' => $int('broadcast'),
+            'result' => isset(BroadcastRecipient::RESULTS[$string('result')]) ? $string('result') : null,
+            'engagement' => isset(LeadEngagement::KINDS[$string('engagement')]) ? $string('engagement') : null,
+        ];
+    }
+
+    /**
+     * Leads of the given agents with every filter but the stage (the funnel
+     * tabs count across stages).
+     *
+     * @param  array{q: string, status: string|null, owner: string|null, stage: int|null, tag: int|null, broadcast: int|null, result: string|null, engagement: string|null}  $filters
+     * @param  Collection<int, AgentGrant>  $grants
+     * @param  array<string, string>  $pauses
+     * @return Builder<Lead>
+     */
+    private function filtered(array $filters, Collection $grants, array $pauses, AgentData $data, User $user, string $timezone): Builder
+    {
+        $query = Lead::query()->whereIn('agent_id', $grants->keys()->all());
+        $this->applySearch($query, $filters['q'], $grants, $data);
+        $this->applyStatus($query, $filters['status'], $pauses, $timezone);
+
+        $owner = $filters['owner'];
+        match (true) {
+            $owner === 'me' => $query->where('owner_id', $user->id),
+            $owner === 'none' => $query->whereNull('owner_id'),
+            is_numeric($owner) => $query->where('owner_id', (int) $owner),
+            default => null,
+        };
+
+        if ($filters['tag'] !== null) {
+            $query->whereHas('tags', fn (Builder $t) => $t->whereKey($filters['tag']));
+        }
+
+        if ($filters['broadcast'] !== null) {
+            $recipients = BroadcastRecipient::query()->select('lead_id')->where('broadcast_id', $filters['broadcast'])->whereNotNull('lead_id');
+            if ($filters['result'] !== null) {
+                BroadcastRecipient::applyResult($recipients, $filters['result']);
+            }
+            $query->whereIn('leads.id', $recipients);
+        }
+
+        if ($filters['engagement'] !== null) {
+            $query->whereIn('leads.id', LeadEngagement::leadIds($filters['engagement']));
+        }
+
+        return $query;
+    }
+
+    /**
+     * @return list<array{id: int, name: string, count: int}>
+     */
+    private function tagOptions(): array
+    {
+        return array_values(LeadTag::query()->withCount('leads')->orderBy('name')->get()
+            ->map(fn (LeadTag $t) => ['id' => $t->id, 'name' => $t->name, 'count' => (int) $t->leads_count])->all());
     }
 
     private function leadGrant(Request $request, Lead $lead): AgentGrant

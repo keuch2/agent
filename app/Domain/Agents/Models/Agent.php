@@ -8,6 +8,7 @@ use App\Models\User;
 use Carbon\CarbonImmutable;
 use Database\Factories\AgentFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Attributes\UseFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -23,10 +24,13 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property string $name
  * @property string $workflow_id
  * @property AgentStatus $status
+ * @property string|null $waba_id WhatsApp Business Account ID (templates and broadcasts)
+ * @property string|null $meta_token Meta token with whatsapp_business_management and _messaging, encrypted
  * @property CarbonImmutable|null $created_at
  * @property CarbonImmutable|null $updated_at
  */
-#[Fillable(['tenant_id', 'name', 'workflow_id', 'status'])]
+#[Fillable(['tenant_id', 'name', 'workflow_id', 'status', 'waba_id', 'meta_token'])]
+#[Hidden(['meta_token'])]
 #[UseFactory(AgentFactory::class)]
 class Agent extends Model
 {
@@ -37,7 +41,7 @@ class Agent extends Model
 
     protected function casts(): array
     {
-        return ['status' => AgentStatus::class];
+        return ['status' => AgentStatus::class, 'meta_token' => 'encrypted'];
     }
 
     /**
@@ -58,6 +62,14 @@ class Agent extends Model
             ->as('assignment')
             ->withPivot(AgentAssignment::PERMISSIONS)
             ->withTimestamps();
+    }
+
+    /**
+     * Templates and broadcasts need the agent's WhatsApp Business Account.
+     */
+    public function canBroadcast(): bool
+    {
+        return filled($this->waba_id) && filled($this->meta_token);
     }
 
     /**
