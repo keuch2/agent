@@ -13,6 +13,7 @@ use App\Domain\Broadcasts\Models\Broadcast;
 use App\Domain\Broadcasts\Models\BroadcastRecipient;
 use App\Domain\Broadcasts\Support\LeadEngagement;
 use App\Domain\Leads\Actions\EnsureLeadStages;
+use App\Domain\Leads\Actions\ImportLeads;
 use App\Domain\Leads\Actions\SyncLeads;
 use App\Domain\Leads\Enums\LeadStageKind;
 use App\Domain\Leads\Models\Lead;
@@ -29,8 +30,10 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
+use InvalidArgumentException;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -115,7 +118,7 @@ class LeadController extends PortalController
                 'status' => $filters['status'],
                 'owner' => $filters['owner'],
                 'stage' => $stageId,
-                'tag' => $filters['tag'],
+                'tags' => $filters['tags'],
                 'broadcast' => $filters['broadcast'],
                 'result' => $filters['result'],
                 'engagement' => $filters['engagement'],
@@ -241,6 +244,37 @@ class LeadController extends PortalController
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Lead creado.']);
 
         return to_route('leads.show', $lead);
+    }
+
+    /**
+     * Leads from a CSV file, optionally with tags for all of them. The
+     * summary (and the rows that could not be imported) goes back as flash.
+     */
+    public function import(Request $request, ImportLeads $import, AuditLogger $audit): RedirectResponse
+    {
+        $values = $request->validate([
+            'agent_id' => ['required', 'integer'],
+            'file' => ['required', 'file', 'max:2048', 'extensions:csv,txt'],
+            'tags' => ['array', 'max:30'],
+            'tags.*' => ['string', 'max:40'],
+        ], [
+            'file.max' => 'El archivo no puede pesar más de 2 MB.',
+            'file.extensions' => 'El archivo tiene que ser un CSV (en Excel: Guardar como → CSV).',
+        ], ['file' => 'archivo', 'agent_id' => 'agente']);
+
+        $grant = $this->access->grant($this->user($request), (int) $values['agent_id']);
+        abort_unless($grant !== null && $grant->allows(AgentAbility::ManageLeads), 403);
+
+        try {
+            $result = $import->handle($grant->agent, (string) $request->file('file')?->get(), array_values($values['tags'] ?? []));
+        } catch (InvalidArgumentException $e) {
+            throw ValidationException::withMessages(['file' => $e->getMessage()]);
+        }
+
+        $audit->record('leads.imported', $grant->agent, new: array_diff_key($result, ['details' => true]));
+        Inertia::flash('leadImport', $result);
+
+        return back();
     }
 
     /**
@@ -443,19 +477,25 @@ class LeadController extends PortalController
      * The filters of the list, from the query string or from a bulk action.
      *
      * @param  array<array-key, mixed>  $input
-     * @return array{q: string, status: string|null, owner: string|null, stage: int|null, tag: int|null, broadcast: int|null, result: string|null, engagement: string|null}
+     * @return array{q: string, status: string|null, owner: string|null, stage: int|null, tags: list<int>, broadcast: int|null, result: string|null, engagement: string|null}
      */
     private function filters(array $input): array
     {
         $string = fn (string $key): string => is_scalar($input[$key] ?? null) ? trim((string) $input[$key]) : '';
         $int = fn (string $key): ?int => ctype_digit($string($key)) && (int) $string($key) > 0 ? (int) $string($key) : null;
 
+        // ?tags=3,8 (leads with every one of them); ?tag=3 still works.
+        $tags = array_values(array_unique(array_filter(array_map(
+            'intval',
+            [...(is_array($input['tags'] ?? null) ? $input['tags'] : explode(',', $string('tags'))), $string('tag')],
+        ), fn (int $id) => $id > 0)));
+
         return [
             'q' => mb_substr($string('q'), 0, 100),
             'status' => in_array($string('status'), self::STATUSES, true) ? $string('status') : null,
             'owner' => $string('owner') === '' ? null : $string('owner'),
             'stage' => $int('stage'),
-            'tag' => $int('tag'),
+            'tags' => $tags,
             'broadcast' => $int('broadcast'),
             'result' => isset(BroadcastRecipient::RESULTS[$string('result')]) ? $string('result') : null,
             'engagement' => isset(LeadEngagement::KINDS[$string('engagement')]) ? $string('engagement') : null,
@@ -466,7 +506,7 @@ class LeadController extends PortalController
      * Leads of the given agents with every filter but the stage (the funnel
      * tabs count across stages).
      *
-     * @param  array{q: string, status: string|null, owner: string|null, stage: int|null, tag: int|null, broadcast: int|null, result: string|null, engagement: string|null}  $filters
+     * @param  array{q: string, status: string|null, owner: string|null, stage: int|null, tags: list<int>, broadcast: int|null, result: string|null, engagement: string|null}  $filters
      * @param  Collection<int, AgentGrant>  $grants
      * @param  array<string, string>  $pauses
      * @return Builder<Lead>
@@ -485,8 +525,8 @@ class LeadController extends PortalController
             default => null,
         };
 
-        if ($filters['tag'] !== null) {
-            $query->whereHas('tags', fn (Builder $t) => $t->whereKey($filters['tag']));
+        foreach (array_slice($filters['tags'], 0, 10) as $tag) {
+            $query->whereHas('tags', fn (Builder $t) => $t->whereKey($tag));
         }
 
         if ($filters['broadcast'] !== null) {

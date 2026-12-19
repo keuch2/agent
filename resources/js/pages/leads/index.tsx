@@ -8,10 +8,11 @@ import {
     Settings2,
     Tags,
     Trash2,
+    Upload,
     UserRound,
     UsersRound,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import InputError from '@/components/input-error';
 import { NativeSelect } from '@/components/native-select';
 import Heading from '@/components/heading';
@@ -47,6 +48,7 @@ import { destroy as destroyTag } from '@/routes/lead-tags';
 import {
     exportConversations,
     exportMethod,
+    importMethod,
     index,
     show,
     store,
@@ -76,7 +78,7 @@ type Filters = {
     status: string | null;
     owner: string | null;
     stage: number | null;
-    tag: number | null;
+    tags: number[];
     broadcast: number | null;
     result: string | null;
     engagement: string | null;
@@ -112,7 +114,230 @@ function query(filters: Filters, change: Partial<Filters>) {
     const next = { ...filters, ...change };
 
     return Object.fromEntries(
-        Object.entries(next).filter(([, v]) => v !== null && v !== ''),
+        Object.entries(next)
+            .map(([key, v]) => [key, Array.isArray(v) ? v.join(',') : v])
+            .filter(([, v]) => v !== null && v !== ''),
+    ) as Record<string, string | number>;
+}
+
+type ImportResult = {
+    created: number;
+    existing: number;
+    restored: number;
+    skipped: number;
+    details: { line: number; value: string; reason: string }[];
+};
+
+const CSV_TEMPLATE =
+    'data:text/csv;charset=utf-8,' +
+    encodeURIComponent(
+        '\uFEFFtelefono,nombre,email,empresa,servicio de interes,notas,etiquetas\n' +
+            '595981123456,Ana Gómez,ana@correo.com,Panadería Ana,Tortas,Pidió precios en la feria,Feria 2026|VIP\n',
+    );
+
+function ImportDialog({
+    agents,
+    tags,
+    open,
+    onClose,
+}: {
+    agents: AgentOption[];
+    tags: string[];
+    open: boolean;
+    onClose: () => void;
+}) {
+    const [leadTags, setLeadTags] = useState<string[]>([]);
+
+    return (
+        <Dialog open={open} onOpenChange={(value) => !value && onClose()}>
+            <DialogContent className="sm:max-w-lg">
+                <DialogHeader>
+                    <DialogTitle>Importar leads desde un CSV</DialogTitle>
+                    <DialogDescription>
+                        Una fila por persona. La primera fila lleva los títulos:
+                        la columna <strong>telefono</strong> (el WhatsApp, con
+                        código de país o como celular de Paraguay) es
+                        obligatoria; nombre, email, empresa, servicio de
+                        interes, notas y etiquetas son opcionales. Desde Excel:
+                        Guardar como → CSV.{' '}
+                        <a
+                            href={CSV_TEMPLATE}
+                            download="plantilla-leads.csv"
+                            className="underline underline-offset-2"
+                        >
+                            Descargar un archivo de ejemplo
+                        </a>
+                        .
+                    </DialogDescription>
+                </DialogHeader>
+                <Form
+                    action={importMethod.url()}
+                    method="post"
+                    transform={(data) => ({ ...data, tags: leadTags })}
+                    onSuccess={() => {
+                        setLeadTags([]);
+                        onClose();
+                    }}
+                    resetOnSuccess
+                    className="space-y-4"
+                >
+                    {({ processing, errors }) => (
+                        <>
+                            {agents.length > 1 ? (
+                                <div className="grid gap-1.5">
+                                    <Label htmlFor="import_agent_id">
+                                        Agente
+                                    </Label>
+                                    <NativeSelect
+                                        id="import_agent_id"
+                                        name="agent_id"
+                                        options={agents.map((a) => ({
+                                            value: a.id,
+                                            label: a.name,
+                                        }))}
+                                    />
+                                    <InputError message={errors.agent_id} />
+                                </div>
+                            ) : (
+                                <input
+                                    type="hidden"
+                                    name="agent_id"
+                                    value={agents[0]?.id}
+                                />
+                            )}
+                            <div className="grid gap-1.5">
+                                <Label htmlFor="import_file">Archivo CSV</Label>
+                                <Input
+                                    id="import_file"
+                                    name="file"
+                                    type="file"
+                                    accept=".csv,.txt,text/csv"
+                                    required
+                                />
+                                <p className="text-xs text-muted-foreground">
+                                    Hasta 5.000 filas y 2 MB por archivo.
+                                </p>
+                                <InputError message={errors.file} />
+                            </div>
+                            <div className="grid gap-1.5">
+                                <Label htmlFor="import_tags">
+                                    Etiquetas para todos los importados
+                                    (opcional)
+                                </Label>
+                                <TagsField
+                                    id="import_tags"
+                                    value={leadTags}
+                                    onChange={setLeadTags}
+                                    suggestions={tags}
+                                />
+                                <p className="text-xs text-muted-foreground">
+                                    Sirve para reconocer después al grupo, por
+                                    ejemplo "Feria 2026". Se suman a las de la
+                                    columna etiquetas (separadas con |).
+                                </p>
+                            </div>
+                            <p className="text-sm text-muted-foreground">
+                                Si un número ya es un lead, no se pisa lo que
+                                tiene cargado: solo se completan los datos
+                                vacíos y se le agregan las etiquetas.
+                            </p>
+                            <DialogFooter>
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    onClick={onClose}
+                                >
+                                    Cancelar
+                                </Button>
+                                <Button disabled={processing}>
+                                    <Upload />{' '}
+                                    {processing ? 'Importando…' : 'Importar'}
+                                </Button>
+                            </DialogFooter>
+                        </>
+                    )}
+                </Form>
+            </DialogContent>
+        </Dialog>
+    );
+}
+
+function ImportResultDialog({
+    result,
+    onClose,
+}: {
+    result: ImportResult | null;
+    onClose: () => void;
+}) {
+    return (
+        <Dialog
+            open={result !== null}
+            onOpenChange={(value) => !value && onClose()}
+        >
+            <DialogContent className="sm:max-w-lg">
+                <DialogHeader>
+                    <DialogTitle>Importación terminada</DialogTitle>
+                    <DialogDescription>
+                        Esto es lo que pasó con las filas del archivo.
+                    </DialogDescription>
+                </DialogHeader>
+                {result && (
+                    <>
+                        <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
+                            <dt>Leads nuevos</dt>
+                            <dd className="text-right font-medium tabular-nums">
+                                {formatNumber(result.created)}
+                            </dd>
+                            <dt>Ya existían (se completaron y etiquetaron)</dt>
+                            <dd className="text-right font-medium tabular-nums">
+                                {formatNumber(result.existing)}
+                            </dd>
+                            {result.restored > 0 && (
+                                <>
+                                    <dt>Estaban borrados y volvieron</dt>
+                                    <dd className="text-right font-medium tabular-nums">
+                                        {formatNumber(result.restored)}
+                                    </dd>
+                                </>
+                            )}
+                            <dt>Filas que no se importaron</dt>
+                            <dd className="text-right font-medium tabular-nums">
+                                {formatNumber(result.skipped)}
+                            </dd>
+                        </dl>
+                        {result.details.length > 0 && (
+                            <div>
+                                <p className="mb-1 text-sm font-medium">
+                                    No se importaron
+                                    {result.skipped > result.details.length &&
+                                        ` (primeras ${result.details.length})`}
+                                    :
+                                </p>
+                                <ul className="max-h-56 space-y-1 overflow-y-auto rounded-lg border p-3 text-sm">
+                                    {result.details.map((row) => (
+                                        <li key={row.line}>
+                                            <span className="text-muted-foreground tabular-nums">
+                                                Fila {row.line}
+                                            </span>
+                                            {row.value && (
+                                                <span className="font-mono">
+                                                    {' '}
+                                                    {row.value}
+                                                </span>
+                                            )}
+                                            : {row.reason}
+                                        </li>
+                                    ))}
+                                </ul>
+                            </div>
+                        )}
+                    </>
+                )}
+                <DialogFooter>
+                    <Button onClick={onClose}>Listo</Button>
+                </DialogFooter>
+            </DialogContent>
+        </Dialog>
     );
 }
 
@@ -271,7 +496,7 @@ function TagsDialog({
                                 className="flex items-center gap-2 py-1.5"
                             >
                                 <Link
-                                    href={index({ query: { tag: tag.id } })}
+                                    href={index({ query: { tags: tag.id } })}
                                     onClick={onClose}
                                     className="flex-1 truncate text-sm hover:underline"
                                 >
@@ -327,6 +552,22 @@ export default function LeadsIndex({
     const [editingFunnel, setEditingFunnel] = useState(false);
     const [creating, setCreating] = useState(false);
     const [managingTags, setManagingTags] = useState(false);
+    const [importing, setImporting] = useState(false);
+    const [importResult, setImportResult] = useState<ImportResult | null>(null);
+
+    // The import answers with its summary as flash data.
+    useEffect(
+        () =>
+            router.on('flash', (event) => {
+                const result = (event as CustomEvent).detail?.flash
+                    ?.leadImport as ImportResult | undefined;
+
+                if (result) {
+                    setImportResult(result);
+                }
+            }),
+        [],
+    );
     const [selected, setSelected] = useState<number[]>([]);
     const [everything, setEverything] = useState(false);
     const canManage = manageableAgents.length > 0;
@@ -344,7 +585,7 @@ export default function LeadsIndex({
         filters.agent ||
         filters.owner ||
         filters.stage ||
-        filters.tag ||
+        filters.tags.length > 0 ||
         filters.broadcast ||
         filters.engagement,
     );
@@ -367,9 +608,9 @@ export default function LeadsIndex({
                                 </Button>
                                 <Button
                                     variant="outline"
-                                    onClick={() => setManagingTags(true)}
+                                    onClick={() => setImporting(true)}
                                 >
-                                    <Tags /> Etiquetas
+                                    <Upload /> Importar CSV
                                 </Button>
                             </>
                         )}
@@ -466,19 +707,61 @@ export default function LeadsIndex({
                         placeholder="Todos"
                         options={STATUSES}
                     />
-                    {tags.length > 0 && (
-                        <FilterSelect
-                            name="tag"
-                            label="Etiqueta"
-                            value={filters.tag}
-                            placeholder="Cualquier etiqueta"
-                            options={tags.map((t) => ({
-                                value: t.id,
-                                label: `${t.name} (${t.count})`,
-                            }))}
-                        />
-                    )}
                 </div>
+
+                {(canManage || tags.length > 0) && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="mr-1 flex items-center gap-1.5 text-sm text-muted-foreground">
+                            <Tags className="size-4" /> Etiquetas
+                        </span>
+                        {tags.length === 0 && (
+                            <span className="text-sm text-muted-foreground">
+                                Todavía no hay. Tildá leads en la lista y tocá
+                                "Etiquetar", o agregalas desde la ficha de un
+                                lead.
+                            </span>
+                        )}
+                        {tags.map((tag) => {
+                            const on = filters.tags.includes(tag.id);
+
+                            return (
+                                <Link
+                                    key={tag.id}
+                                    href={index({
+                                        query: query(filters, {
+                                            tags: on
+                                                ? filters.tags.filter(
+                                                      (id) => id !== tag.id,
+                                                  )
+                                                : [...filters.tags, tag.id],
+                                        }),
+                                    })}
+                                    preserveState
+                                    aria-pressed={on}
+                                    className={cn(
+                                        'rounded-full border px-3 py-1 text-sm transition-colors hover:bg-muted',
+                                        on &&
+                                            'border-foreground bg-foreground text-background hover:bg-foreground/90',
+                                    )}
+                                >
+                                    {tag.name}{' '}
+                                    <span className="tabular-nums opacity-70">
+                                        {tag.count}
+                                    </span>
+                                </Link>
+                            );
+                        })}
+                        {canManage && tags.length > 0 && (
+                            <button
+                                type="button"
+                                className="ml-1 text-sm text-muted-foreground underline underline-offset-2"
+                                onClick={() => setManagingTags(true)}
+                            >
+                                Administrar
+                            </button>
+                        )}
+                    </div>
+                )}
 
                 {(broadcast || filters.engagement) && (
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border bg-muted/40 px-4 py-3 text-sm">
@@ -655,7 +938,10 @@ export default function LeadsIndex({
                                                     ? leads.total
                                                     : selected.length
                                             }
-                                            filters={filters}
+                                            filters={{
+                                                ...filters,
+                                                tags: filters.tags.join(','),
+                                            }}
                                             tags={tagNames}
                                             onDone={clearSelection}
                                         />
@@ -814,6 +1100,16 @@ export default function LeadsIndex({
                         tags={tagNames}
                         open={creating}
                         onClose={() => setCreating(false)}
+                    />
+                    <ImportDialog
+                        agents={manageableAgents}
+                        tags={tagNames}
+                        open={importing}
+                        onClose={() => setImporting(false)}
+                    />
+                    <ImportResultDialog
+                        result={importResult}
+                        onClose={() => setImportResult(null)}
                     />
                     <TagsDialog
                         tags={tags}

@@ -10,6 +10,7 @@ use App\Domain\Leads\Models\LeadTag;
 use App\Domain\Tenancy\Models\Tenant;
 use App\Domain\Tenancy\TenantContext;
 use Illuminate\Http\Client\Request as HttpRequest;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -356,4 +357,77 @@ it('does not show broadcasts of another tenant', function () {
 
     $this->actingAs($this->otherAdmin)->get("/broadcasts/{$broadcast->id}")->assertNotFound();
     $this->get('/broadcasts')->assertInertia(fn (Assert $page) => $page->where('broadcasts.total', 0));
+});
+
+// --------------------------------------------------------------- import
+
+it('imports leads from a CSV without overwriting what the team loaded', function () {
+    $ana = leadWith($this->tenant, $this->agent, '595981000001', 'Ana cargada a mano', ['VIP']);
+    $borrado = leadWith($this->tenant, $this->agent, '595981000005', 'Borrado');
+    asTenant($this->tenant, fn () => $borrado->delete());
+
+    // As Excel exports it in Spanish: semicolons and Windows-1252.
+    $csv = mb_convert_encoding(implode("\r\n", [
+        'Teléfono;Nombre;Email;Empresa;Etiquetas',
+        '0981 000 001;Ana del archivo;ana@correo.com;Panadería Ana;Feria|vip',
+        '+595 981 000 002;Beto Núñez;no-es-un-email;;Feria',
+        '595981000002;Beto repetido;;;',
+        '12345;Número corto;;;',
+        ';Sin número;;;',
+        '595981000005;Vuelve;;;',
+        '',
+    ]), 'Windows-1252', 'UTF-8');
+
+    $this->actingAs($this->admin)->post('/leads/import', [
+        'agent_id' => $this->agent->id,
+        'file' => UploadedFile::fake()->createWithContent('leads.csv', $csv),
+        'tags' => ['Importados'],
+    ])->assertRedirect()->assertInertiaFlash('leadImport.created', 1)
+        ->assertInertiaFlash('leadImport.existing', 1)
+        ->assertInertiaFlash('leadImport.restored', 1)
+        ->assertInertiaFlash('leadImport.skipped', 3)
+        ->assertInertiaFlash('leadImport.details.0.line', 4);
+
+    $leads = asTenant($this->tenant, fn () => Lead::query()->with('tags')->orderBy('telefono')->get()->keyBy('telefono'));
+    expect($leads->keys()->map(fn ($k) => (string) $k)->all())->toBe(['595981000001', '595981000002', '595981000005'])
+        ->and($leads['595981000001']->name)->toBe('Ana cargada a mano')
+        ->and($leads['595981000001']->company)->toBe('Panadería Ana')
+        ->and($leads['595981000001']->tags->pluck('name')->all())->toBe(['Feria', 'Importados', 'VIP'])
+        ->and($leads['595981000002']->name)->toBe('Beto Núñez')
+        ->and($leads['595981000002']->email)->toBeNull()
+        ->and($leads['595981000002']->source)->toBe('manual')
+        ->and($leads['595981000002']->lead_stage_id)->not->toBeNull()
+        ->and($leads['595981000005']->name)->toBe('Borrado');
+});
+
+it('rejects a CSV without a phone column and imports for nobody without the ability', function () {
+    $file = fn (string $content) => UploadedFile::fake()->createWithContent('leads.csv', $content);
+
+    $this->actingAs($this->admin)
+        ->post('/leads/import', ['agent_id' => $this->agent->id, 'file' => $file("nombre,email\nAna,ana@correo.com\n")])
+        ->assertSessionHasErrors('file');
+    $this->post('/leads/import', ['agent_id' => $this->agent->id, 'file' => $file("595981000001,Ana\n595981000002,Beto\n")])
+        ->assertInertiaFlash('leadImport.created', 2);
+
+    $this->actingAs($this->viewer)
+        ->post('/leads/import', ['agent_id' => $this->agent->id, 'file' => $file("telefono\n595981000003\n")])->assertForbidden();
+    $this->actingAs($this->otherAdmin)
+        ->post('/leads/import', ['agent_id' => $this->agent->id, 'file' => $file("telefono\n595981000003\n")])->assertForbidden();
+
+    expect(asTenant($this->tenant, fn () => Lead::query()->count()))->toBe(2);
+});
+
+it('filters leads that have every chosen tag', function () {
+    leadWith($this->tenant, $this->agent, '595981000001', 'Ana', ['VIP', 'Feria']);
+    leadWith($this->tenant, $this->agent, '595981000002', 'Beto', ['VIP']);
+    leadWith($this->tenant, $this->agent, '595981000003', 'Caro', ['Feria']);
+    [$vip, $feria] = asTenant($this->tenant, fn () => [LeadTag::query()->where('name', 'VIP')->sole()->id, LeadTag::query()->where('name', 'Feria')->sole()->id]);
+
+    $this->actingAs($this->admin)->get("/leads?tags={$vip}")
+        ->assertInertia(fn (Assert $page) => $page->where('leads.total', 2)->where('filters.tags', [$vip]));
+    $this->get("/leads?tags={$vip},{$feria}")
+        ->assertInertia(fn (Assert $page) => $page->where('leads.total', 1)->where('leads.data.0.name', 'Ana'));
+
+    $this->post('/leads/bulk', ['action' => 'remove_tag', 'tag' => 'VIP', 'all' => true, 'filters' => ['tags' => "{$vip},{$feria}"]])->assertRedirect();
+    $this->get("/leads?tags={$vip}")->assertInertia(fn (Assert $page) => $page->where('leads.total', 1)->where('leads.data.0.name', 'Beto'));
 });

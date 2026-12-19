@@ -25,6 +25,7 @@ Route::middleware(['auth', 'tenant'])->group(function () {
     Route::get('leads/{lead}', [LeadController::class, 'show'])->whereNumber('lead')->name('leads.show');
     Route::put('leads/{lead}', [LeadController::class, 'update'])->whereNumber('lead')->name('leads.update');
     Route::post('leads', [LeadController::class, 'store'])->name('leads.store');
+    Route::post('leads/import', [LeadController::class, 'import'])->name('leads.import');
     Route::post('leads/bulk', [LeadController::class, 'bulk'])->name('leads.bulk');
     Route::delete('leads/{lead}', [LeadController::class, 'destroy'])->whereNumber('lead')->name('leads.destroy');
     Route::put('leads/{lead}/tags', [LeadController::class, 'tags'])->whereNumber('lead')->name('leads.tags');
