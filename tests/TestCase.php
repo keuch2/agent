@@ -45,9 +45,20 @@ abstract class TestCase extends BaseTestCase
 
         config(['database.connections.agentes' => config('database.connections.'.TenantContext::ADMIN_CONNECTION)]);
         DB::purge('agentes');
+        config(['database.connections.modulos' => config('database.connections.pgsql')]);
+        DB::purge('modulos');
 
         if (! DB::connection('pgsql_owner')->getSchemaBuilder()->hasTable('estados_mensaje')) {
             DB::connection('pgsql_owner')->unprepared((string) file_get_contents(__DIR__.'/Fixtures/agentes-schema.sql'));
+        }
+
+        // The runtime role stands in for portal_modulos: also subject to RLS.
+        if (DB::connection('pgsql_owner')->scalar("SELECT to_regclass('modulos.empresas')") === null) {
+            DB::connection('pgsql_owner')->unprepared(str_replace(
+                'portal_modulos',
+                (string) config('database.connections.pgsql.username'),
+                (string) file_get_contents(__DIR__.'/Fixtures/modulos-schema.sql'),
+            ));
         }
     }
 

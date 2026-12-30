@@ -7,6 +7,7 @@ use App\Domain\Agents\Data\AgentData;
 use App\Domain\Agents\Models\AgentPhoneNumber;
 use App\Domain\Agents\Support\CreditQuota;
 use App\Domain\Audit\AuditLogger;
+use App\Domain\Modules\ModuleStore;
 use App\Domain\Tenancy\Actions\CreateTenant;
 use App\Domain\Tenancy\Enums\TenantStatus;
 use App\Domain\Tenancy\Models\Tenant;
@@ -80,7 +81,7 @@ class TenantController extends Controller
         ]);
     }
 
-    public function update(TenantRequest $request, Tenant $tenant, AuditLogger $audit, SyncCreditQuota $syncQuota): RedirectResponse
+    public function update(TenantRequest $request, Tenant $tenant, AuditLogger $audit, SyncCreditQuota $syncQuota, ModuleStore $modules): RedirectResponse
     {
         $tenant->fill($request->safe()->except(['business_hours', CreditQuota::SETTING]));
         $hours = $this->businessHours($request);
@@ -108,6 +109,10 @@ class TenantController extends Controller
 
         if ($quotaChanged) {
             $this->syncQuota($syncQuota, $tenant);
+        }
+
+        if ($tenant->wasChanged(['name', 'timezone']) && ! $modules->trySync($tenant)) {
+            Inertia::flash('toast', ['type' => 'warning', 'message' => ModuleStore::FAILED_MESSAGE]);
         }
 
         return back();

@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Admin\AgentController;
 use App\Http\Controllers\Admin\MailSettingsController;
+use App\Http\Controllers\Admin\ModuleController;
 use App\Http\Controllers\Admin\SupportModeController;
 use App\Http\Controllers\Admin\TenantController;
 use App\Http\Controllers\Portal\ActionController;
@@ -62,6 +63,8 @@ Route::middleware(['auth', 'tenant'])->group(function () {
 Route::middleware(['auth', 'superadmin'])->prefix('admin')->name('admin.')->group(function () {
     Route::get('/', fn () => to_route('admin.tenants.index'))->name('home');
     Route::resource('tenants', TenantController::class)->except(['show', 'destroy']);
+    Route::get('tenants/{tenant}/modules', [ModuleController::class, 'edit'])->name('tenants.modules.edit');
+    Route::put('tenants/{tenant}/modules', [ModuleController::class, 'update'])->name('tenants.modules.update');
     Route::resource('agents', AgentController::class)->except(['show', 'destroy']);
 
     Route::post('tenants/{tenant}/support', [SupportModeController::class, 'store'])->name('support.store');

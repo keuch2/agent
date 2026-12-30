@@ -4,6 +4,7 @@ namespace App\Http\Requests\Admin;
 
 use App\Domain\Agents\Enums\AgentStatus;
 use App\Domain\Agents\Models\Agent;
+use App\Domain\Modules\ModuleStore;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -45,7 +46,7 @@ class AgentRequest extends FormRequest
         return [
             'tenant_id' => ['required', 'integer', Rule::exists('tenants', 'id')->withoutTrashed()],
             'name' => ['required', 'string', 'max:120'],
-            'workflow_id' => ['required', 'string', 'max:64', 'regex:/^[A-Za-z0-9_-]+$/', Rule::unique('agents', 'workflow_id')->ignore($agentId)],
+            'workflow_id' => ['required', 'string', 'max:64', 'regex:/^[A-Za-z0-9_-]+$/', Rule::unique('agents', 'workflow_id')->ignore($agentId)->whereNot('workflow_id', ModuleStore::SHARED_WORKFLOW)],
             'status' => ['required', Rule::enum(AgentStatus::class)],
             'waba_id' => ['nullable', 'string', 'max:32', 'regex:/^[0-9]+$/'],
             'meta_token' => ['nullable', 'string', 'max:2000'],

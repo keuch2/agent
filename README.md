@@ -108,3 +108,6 @@ Sección "Difusiones WhatsApp": plantillas de Meta, envío de una plantilla a to
 
 Meta cobra cada mensaje de plantilla entregado, según la categoría y el país del destinatario, a la cuenta de WhatsApp Business del cliente.
 
+### Módulos opcionales por empresa
+
+Pantalla `/admin/tenants/{empresa}/modules`. Antes de desplegarla: crear el rol `portal_modulos` y aplicar `deploy/modulos-schema.sql` del proyecto n8n (pasos en su `docs/alta-de-cliente.md`, 5 ter), y cargar `MODULOS_DB_USERNAME` y `MODULOS_DB_PASSWORD` en el `.env`. El deploy corre la migración `allow_shared_agent_workflow`, que permite repetir el workflow del agente común. Si falta algo de esto, el resto del portal sigue funcionando y al guardar un agente aparece un aviso.

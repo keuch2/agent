@@ -9,6 +9,7 @@ use App\Domain\Agents\Models\Agent;
 use App\Domain\Agents\Models\AgentAssignment;
 use App\Domain\Agents\Models\AgentPhoneNumber;
 use App\Domain\Audit\AuditLogger;
+use App\Domain\Modules\ModuleStore;
 use App\Domain\Tenancy\Models\Tenant;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\AgentRequest;
@@ -143,10 +144,16 @@ class AgentController extends Controller
      */
     private function syncQuota(SyncCreditQuota $syncQuota, int ...$tenantIds): void
     {
-        $tenants = Tenant::query()->whereIn('id', array_unique($tenantIds))->get()->all();
+        $byId = Tenant::query()->whereIn('id', array_unique($tenantIds))->get()->keyBy('id');
+        $tenants = array_values(array_filter(array_map(fn (int $id) => $byId->get($id), array_unique($tenantIds))));
 
         if (! $syncQuota->trySync(...$tenants)) {
             Inertia::flash('toast', ['type' => 'warning', 'message' => SyncCreditQuota::FAILED_MESSAGE]);
+        }
+
+        // In the given order: the previous tenant releases the numbers first.
+        if (! app(ModuleStore::class)->trySync(...$tenants)) {
+            Inertia::flash('toast', ['type' => 'warning', 'message' => ModuleStore::FAILED_MESSAGE]);
         }
     }
 

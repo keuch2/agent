@@ -1,5 +1,5 @@
 import { Form, Head, Link } from '@inertiajs/react';
-import { Users } from 'lucide-react';
+import { Blocks, Users } from 'lucide-react';
 import TenantController from '@/actions/App/Http/Controllers/Admin/TenantController';
 import Heading from '@/components/heading';
 import InputError from '@/components/input-error';
@@ -11,6 +11,7 @@ import { Label } from '@/components/ui/label';
 import { Separator } from '@/components/ui/separator';
 import { store as startSupport } from '@/routes/admin/support';
 import { index } from '@/routes/admin/tenants';
+import { edit as editModules } from '@/routes/admin/tenants/modules';
 
 type Tenant = {
     id: number;
@@ -292,6 +293,13 @@ export default function TenantForm({
                                         ? 'Guardar cambios'
                                         : 'Crear empresa'}
                                 </Button>
+                                {editing && (
+                                    <Button variant="outline" asChild>
+                                        <Link href={editModules(tenant.id)}>
+                                            <Blocks /> Módulos
+                                        </Link>
+                                    </Button>
+                                )}
                                 {editing && (
                                     <Button variant="outline" asChild>
                                         <Link

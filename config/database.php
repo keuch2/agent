@@ -138,6 +138,23 @@ return [
             'sslmode' => env('DB_SSLMODE', 'prefer'),
         ],
 
+        // Esquema "modulos" de la misma base: módulos opcionales por empresa.
+        // Rol portal_modulos, limitado a la empresa de app.empresa_id (RLS).
+        'modulos' => [
+            'driver' => 'pgsql',
+            'timezone' => 'UTC',
+            'host' => env('AGENTES_DB_HOST', env('DB_HOST', '127.0.0.1')),
+            'port' => env('AGENTES_DB_PORT', env('DB_PORT', '5432')),
+            'database' => env('AGENTES_DB_DATABASE', 'agentes'),
+            'username' => env('MODULOS_DB_USERNAME', 'portal_modulos'),
+            'password' => env('MODULOS_DB_PASSWORD', ''),
+            'charset' => 'utf8',
+            'prefix' => '',
+            'prefix_indexes' => true,
+            'search_path' => 'modulos',
+            'sslmode' => env('DB_SSLMODE', 'prefer'),
+        ],
+
         // Base "agentes" de n8n (memoria, pausas, contactos y eventos de los
         // agentes de WhatsApp). Solo lectura: rol portal_lector con SELECT.
         'agentes' => [
