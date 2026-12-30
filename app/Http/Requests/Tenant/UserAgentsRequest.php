@@ -31,6 +31,8 @@ class UserAgentsRequest extends FormRequest
             'agents.*.agent_id' => ['required', 'integer', 'distinct', Rule::exists('agents', 'id')],
         ];
 
+        $rules['agents.*.own_leads_only'] = ['sometimes', 'boolean'];
+
         foreach (AgentAbility::cases() as $ability) {
             $rules["agents.*.{$ability->value}"] = ['required', 'boolean'];
         }

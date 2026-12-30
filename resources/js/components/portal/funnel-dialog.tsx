@@ -16,11 +16,22 @@ import {
 import { Input } from '@/components/ui/input';
 import type { Option } from '@/types';
 
-export type Stage = { id: number; name: string; kind: StageKind };
+export type Stage = {
+    id: number;
+    name: string;
+    kind: StageKind;
+    trigger?: string | null;
+};
 
 export type StageKind = 'open' | 'won' | 'lost';
 
-type Row = { key: string; id: number | null; name: string; kind: StageKind };
+type Row = {
+    key: string;
+    id: number | null;
+    name: string;
+    kind: StageKind;
+    trigger: string;
+};
 
 const MAX_STAGES = 12;
 
@@ -32,12 +43,15 @@ export function FunnelDialog({
     agent,
     stages,
     kinds,
+    triggers = [],
     open,
     onClose,
 }: {
     agent: { id: number; name: string };
     stages: Stage[];
     kinds: Option[];
+    /** CRM module: what the agent does that moves a lead to a stage. */
+    triggers?: Option[];
     open: boolean;
     onClose: () => void;
 }) {
@@ -47,6 +61,7 @@ export function FunnelDialog({
             id: s.id,
             name: s.name,
             kind: s.kind,
+            trigger: s.trigger ?? '',
         }));
     const [rows, setRows] = useState<Row[]>(initial);
     const [errors, setErrors] = useState<Record<string, string>>({});
@@ -76,6 +91,7 @@ export function FunnelDialog({
                 id: null,
                 name: '',
                 kind: 'open',
+                trigger: '',
             },
         ]);
 
@@ -83,7 +99,14 @@ export function FunnelDialog({
         router.put(
             LeadStageController.update.url(agent.id),
             {
-                stages: rows.map(({ id, name, kind }) => ({ id, name, kind })),
+                stages: rows.map(({ id, name, kind, trigger }) => ({
+                    id,
+                    name,
+                    kind,
+                    ...(triggers.length > 0
+                        ? { trigger: kind === 'open' ? trigger || null : null }
+                        : {}),
+                })),
             },
             {
                 preserveScroll: true,
@@ -141,6 +164,25 @@ export function FunnelDialog({
                                 />
                                 <InputError
                                     message={errors[`stages.${index}.name`]}
+                                />
+                                {triggers.length > 0 &&
+                                    row.kind === 'open' &&
+                                    index > 0 && (
+                                        <NativeSelect
+                                            value={row.trigger}
+                                            onChange={(e) =>
+                                                update(row.key, {
+                                                    trigger: e.target.value,
+                                                })
+                                            }
+                                            options={triggers}
+                                            placeholder="El lead llega acá a mano"
+                                            aria-label={`Qué mueve un lead a la etapa ${index + 1}`}
+                                            className="text-muted-foreground"
+                                        />
+                                    )}
+                                <InputError
+                                    message={errors[`stages.${index}.trigger`]}
                                 />
                             </div>
                             <NativeSelect

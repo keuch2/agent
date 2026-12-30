@@ -8,18 +8,21 @@ namespace App\Domain\Tenancy\Enums;
  *
  *  - Admin: manages the tenant's users and sees every agent of the tenant
  *    with every data permission.
- *  - Viewer: sees only the agents assigned to them, with the permissions set
- *    on each assignment.
+ *  - Seller and Viewer: see only the agents assigned to them, with the
+ *    permissions set on each assignment (a seller usually edits leads and
+ *    sees only their own).
  */
 enum TenantRole: string
 {
     case Admin = 'tenant_admin';
+    case Seller = 'seller';
     case Viewer = 'viewer';
 
     public function label(): string
     {
         return match ($this) {
             self::Admin => 'Administrador',
+            self::Seller => 'Vendedor',
             self::Viewer => 'Lector',
         };
     }
@@ -31,7 +34,7 @@ enum TenantRole: string
     {
         return match ($this) {
             self::Admin => TenantPermission::cases(),
-            self::Viewer => [],
+            self::Seller, self::Viewer => [],
         };
     }
 

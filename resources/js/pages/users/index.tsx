@@ -40,7 +40,10 @@ type Ability =
     | 'can_view_full_phone'
     | 'can_export';
 
-type Assignment = { agent_id: number } & Record<Ability, boolean>;
+type Assignment = { agent_id: number; own_leads_only?: boolean } & Record<
+    Ability,
+    boolean
+>;
 
 type Option = { value: string; label: string };
 
@@ -161,6 +164,32 @@ function AgentsDialog({
                                                     {ability.label}
                                                 </label>
                                             ))}
+                                            <label className="flex w-full items-center gap-1.5 text-sm">
+                                                <Checkbox
+                                                    checked={
+                                                        row.own_leads_only ??
+                                                        false
+                                                    }
+                                                    onCheckedChange={(value) =>
+                                                        setRows((current) =>
+                                                            current.map((r) =>
+                                                                r.agent_id ===
+                                                                agent.id
+                                                                    ? {
+                                                                          ...r,
+                                                                          own_leads_only:
+                                                                              value ===
+                                                                              true,
+                                                                      }
+                                                                    : r,
+                                                            ),
+                                                        )
+                                                    }
+                                                />
+                                                Solo los leads de los que es
+                                                responsable (sin acciones,
+                                                estadísticas ni difusiones)
+                                            </label>
                                         </div>
                                     )}
                                 </li>

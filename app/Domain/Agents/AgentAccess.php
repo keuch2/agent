@@ -108,12 +108,15 @@ final class AgentAccess
         return $query->whereIn('id', $assignments->keys())->get()
             ->mapWithKeys(function (Agent $agent) use ($assignments): array {
                 $assignment = $assignments[$agent->id];
+                $ownOnly = (bool) $assignment->own_leads_only;
+                // Actions, statistics and broadcasts cover every contact of the agent.
+                $hidden = $ownOnly ? [AgentAbility::ViewActions, AgentAbility::ViewStats, AgentAbility::ManageBroadcasts] : [];
                 $abilities = array_values(array_filter(
                     AgentAbility::cases(),
-                    fn (AgentAbility $ability) => (bool) $assignment->getAttribute($ability->value),
+                    fn (AgentAbility $ability) => (bool) $assignment->getAttribute($ability->value) && ! in_array($ability, $hidden, true),
                 ));
 
-                return [$agent->id => new AgentGrant($agent, $abilities)];
+                return [$agent->id => new AgentGrant($agent, $abilities, $ownOnly)];
             });
     }
 

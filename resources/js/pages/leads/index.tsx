@@ -96,6 +96,7 @@ type Props = {
     canExport: boolean;
     canManageFunnels: boolean;
     stageKinds: Option[];
+    stageTriggers: Option[];
     tags: TagOption[];
     broadcast: { id: number; name: string } | null;
     results: Record<string, string>;
@@ -543,6 +544,7 @@ export default function LeadsIndex({
     canExport,
     canManageFunnels,
     stageKinds,
+    stageTriggers,
     tags,
     broadcast,
     results,
@@ -1121,10 +1123,13 @@ export default function LeadsIndex({
 
             {funnelAgent && canManageFunnels && (
                 <FunnelDialog
-                    key={funnel.map((s) => `${s.id}${s.name}${s.kind}`).join()}
+                    key={funnel
+                        .map((s) => `${s.id}${s.name}${s.kind}${s.trigger}`)
+                        .join()}
                     agent={funnelAgent}
                     stages={funnel}
                     kinds={stageKinds}
+                    triggers={stageTriggers}
                     open={editingFunnel}
                     onClose={() => setEditingFunnel(false)}
                 />

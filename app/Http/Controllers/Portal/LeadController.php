@@ -12,12 +12,16 @@ use App\Domain\Broadcasts\Actions\SyncBroadcastResults;
 use App\Domain\Broadcasts\Models\Broadcast;
 use App\Domain\Broadcasts\Models\BroadcastRecipient;
 use App\Domain\Broadcasts\Support\LeadEngagement;
+use App\Domain\Leads\Actions\ApplyAgentEvents;
 use App\Domain\Leads\Actions\EnsureLeadStages;
 use App\Domain\Leads\Actions\ImportLeads;
+use App\Domain\Leads\Actions\MoveLead;
 use App\Domain\Leads\Actions\SyncLeads;
 use App\Domain\Leads\Enums\LeadStageKind;
 use App\Domain\Leads\Models\Lead;
+use App\Domain\Leads\Models\LeadSale;
 use App\Domain\Leads\Models\LeadStage;
+use App\Domain\Leads\Models\LeadStageChange;
 use App\Domain\Leads\Models\LeadTag;
 use App\Domain\Modules\ModuleStore;
 use App\Domain\Modules\Orders;
@@ -138,6 +142,9 @@ class LeadController extends PortalController
             'canExport' => $all->contains(fn (AgentGrant $g) => $g->allows(AgentAbility::Export)),
             'canManageFunnels' => $this->access->canManageFunnels($user),
             'stageKinds' => LeadStageKind::options(),
+            'stageTriggers' => $this->crmEnabled($request)
+                ? collect(ApplyAgentEvents::TRIGGER_LABELS)->map(fn (string $label, string $value) => ['value' => $value, 'label' => $label])->values()->all()
+                : [],
         ]);
     }
 
@@ -192,6 +199,7 @@ class LeadController extends PortalController
             'profile' => $this->profile($request, $pids, $lead->telefono),
             'orders' => $this->orders($request, $pids, $lead->telefono),
             'seller' => $this->seller($request, $pids, $lead->telefono),
+            'crm' => $this->crm($request, $lead, $grant),
             'events' => array_values(array_map(fn (array $a) => [
                 'type' => $a['tipo'],
                 'at' => $a['creado'],
@@ -222,6 +230,95 @@ class LeadController extends PortalController
 
             return null;
         }
+    }
+
+    /**
+     * CRM module: history of the lead's stages and its sales.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function crm(Request $request, Lead $lead, AgentGrant $grant): ?array
+    {
+        $tenant = $request->attributes->get('tenant');
+
+        if (! $tenant instanceof Tenant || ! app(ModuleStore::class)->isEnabled($tenant, ApplyAgentEvents::MODULE)) {
+            return null;
+        }
+
+        $kinds = LeadStage::query()->where('agent_id', $lead->agent_id)->pluck('kind')->map(fn (LeadStageKind $k) => $k->value);
+
+        return [
+            'history' => LeadStageChange::query()->where('lead_id', $lead->id)->orderByDesc('id')->limit(50)->get()
+                ->map(fn (LeadStageChange $c) => ['id' => $c->id, 'at' => $c->created_at->toIso8601String(), 'from' => $c->from_stage, 'to' => $c->to_stage, 'kind' => $c->to_kind, 'author' => $c->author, 'note' => $c->note])->all(),
+            'sales' => LeadSale::query()->where('lead_id', $lead->id)->orderByDesc('id')->limit(50)->get()
+                ->map(fn (LeadSale $s) => ['id' => $s->id, 'at' => $s->created_at->toIso8601String(), 'amount' => (float) $s->amount, 'currency' => $s->currency, 'note' => $s->note])->all(),
+            'currency' => app(ModuleStore::class)->currency($tenant),
+            'canSell' => $grant->allows(AgentAbility::ManageLeads) && $kinds->contains(LeadStageKind::Won->value),
+            'canLose' => $grant->allows(AgentAbility::ManageLeads) && $kinds->contains(LeadStageKind::Lost->value),
+        ];
+    }
+
+    /**
+     * The seller marks the sale: its amount is saved and the lead goes to the
+     * funnel's won stage. A lead can have several sales.
+     */
+    public function sale(Request $request, Lead $lead, MoveLead $move, AuditLogger $audit): RedirectResponse
+    {
+        [$tenant, $stage] = $this->closing($request, $lead, LeadStageKind::Won);
+        $input = $request->validate([
+            'amount' => ['required', 'numeric', 'min:0', 'max:999999999999'],
+            'note' => ['nullable', 'string', 'max:500'],
+        ], [], ['amount' => 'monto', 'note' => 'nota']);
+
+        $currency = app(ModuleStore::class)->currency($tenant);
+        $sale = new LeadSale(['lead_id' => $lead->id, 'agent_id' => $lead->agent_id, 'user_id' => $this->user($request)->id,
+            'amount' => $input['amount'], 'currency' => $currency, 'note' => $input['note'] ?? null, 'created_at' => now()]);
+        $sale->tenant_id = $lead->tenant_id;
+        $sale->save();
+
+        $note = trim("Venta por {$currency} ".number_format((float) $input['amount'], $currency === 'PYG' ? 0 : 2, ',', '.').'. '.($input['note'] ?? ''));
+        if (! $move->handle($lead, $stage, $this->user($request), $note)) {
+            $move->record($lead, $stage->name, $stage, $this->user($request), $note);
+        }
+
+        $audit->record('lead.sold', $lead, new: ['amount' => $input['amount'], 'currency' => $currency]);
+        Inertia::flash('toast', ['type' => 'success', 'message' => 'Venta registrada.']);
+
+        return back();
+    }
+
+    /**
+     * The lead did not buy: it goes to the funnel's lost stage, with the reason.
+     */
+    public function lose(Request $request, Lead $lead, MoveLead $move, AuditLogger $audit): RedirectResponse
+    {
+        [, $stage] = $this->closing($request, $lead, LeadStageKind::Lost);
+        $input = $request->validate(['note' => ['required', 'string', 'max:500']], [], ['note' => 'motivo']);
+
+        $move->handle($lead, $stage, $this->user($request), $input['note']);
+        $audit->record('lead.lost', $lead, new: ['note' => $input['note']]);
+        Inertia::flash('toast', ['type' => 'success', 'message' => 'Lead marcado como no concretado.']);
+
+        return back();
+    }
+
+    /**
+     * @return array{0: Tenant, 1: LeadStage}
+     */
+    private function closing(Request $request, Lead $lead, LeadStageKind $kind): array
+    {
+        $grant = $this->leadGrant($request, $lead);
+        abort_unless($grant->allows(AgentAbility::ManageLeads), 403);
+
+        $tenant = $request->attributes->get('tenant');
+        abort_unless($tenant instanceof Tenant && app(ModuleStore::class)->isEnabled($tenant, ApplyAgentEvents::MODULE), 404);
+
+        $stage = LeadStage::query()->where('agent_id', $lead->agent_id)->where('kind', $kind->value)->orderBy('position')->first();
+        if ($stage === null) {
+            throw ValidationException::withMessages(['amount' => 'El embudo de este agente no tiene una etapa de ese tipo: agregala en "Editar etapas".', 'note' => 'El embudo de este agente no tiene una etapa de ese tipo.']);
+        }
+
+        return [$tenant, $stage];
     }
 
     /**
@@ -276,7 +373,7 @@ class LeadController extends PortalController
         }
     }
 
-    public function update(LeadRequest $request, Lead $lead, AuditLogger $audit): RedirectResponse
+    public function update(LeadRequest $request, Lead $lead, AuditLogger $audit, MoveLead $move): RedirectResponse
     {
         $grant = $this->leadGrant($request, $lead);
         abort_unless($grant->allows(AgentAbility::ManageLeads), 403);
@@ -286,8 +383,20 @@ class LeadController extends PortalController
             unset($values['contact_phone']);
         }
 
-        $lead->fill($values)->save();
+        // Who only sees their own leads cannot hand one to somebody else.
+        if ($grant->ownLeadsOnly) {
+            unset($values['owner_id']);
+        }
+
+        $from = $lead->stage?->name;
+        $lead->fill($values);
+        $moved = $lead->isDirty('lead_stage_id');
+        $lead->save();
         $audit->recordChanges('lead.updated', $lead);
+
+        if ($moved && ($stage = LeadStage::query()->find($lead->lead_stage_id)) !== null) {
+            $move->record($lead, $from, $stage, $this->user($request));
+        }
 
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Lead guardado.']);
 
@@ -474,7 +583,7 @@ class LeadController extends PortalController
         }
 
         $timezone = $this->timezone($request);
-        $leads = Lead::query()->whereIn('agent_id', $grants->keys()->all())
+        $leads = $this->ownLeads(Lead::query()->whereIn('agent_id', $grants->keys()->all()), $grants, $this->user($request))
             ->with(['stage', 'owner:id,name'])->orderByDesc('last_message_at')->lazyById(500);
 
         return $this->csv('leads', [
@@ -525,9 +634,14 @@ class LeadController extends PortalController
         }
 
         $timezone = $this->timezone($request);
+        $own = $this->ownContacts($grants, $this->user($request));
 
-        return $this->csv('conversaciones', ['Fecha', 'Agente', 'Contacto', 'Teléfono', 'Autor', 'Mensaje'], function () use ($data, $byNumber, $from, $to, $timezone): iterable {
+        return $this->csv('conversaciones', ['Fecha', 'Agente', 'Contacto', 'Teléfono', 'Autor', 'Mensaje'], function () use ($data, $byNumber, $from, $to, $timezone, $own): iterable {
             foreach ($data->exportMessages(array_keys($byNumber), $from, $to) as $row) {
+                if ($own !== null && in_array($row->pid, $own['numbers'], true) && ! isset($own['contacts']["{$row->pid}:{$row->telefono}"])) {
+                    continue;
+                }
+
                 $grant = $byNumber[$row->pid] ?? null;
                 $text = $row->tipo === 'ai' ? AgentData::splitHandover((string) $row->texto)[0] : (string) $row->texto;
 
@@ -599,7 +713,7 @@ class LeadController extends PortalController
      */
     private function filtered(array $filters, Collection $grants, array $pauses, AgentData $data, User $user, string $timezone): Builder
     {
-        $query = Lead::query()->whereIn('agent_id', $grants->keys()->all());
+        $query = $this->ownLeads(Lead::query()->whereIn('agent_id', $grants->keys()->all()), $grants, $user);
         $this->applySearch($query, $filters['q'], $grants, $data);
         $this->applyStatus($query, $filters['status'], $pauses, $timezone);
 
@@ -639,10 +753,18 @@ class LeadController extends PortalController
             ->map(fn (LeadTag $t) => ['id' => $t->id, 'name' => $t->name, 'count' => (int) $t->leads_count])->all());
     }
 
+    private function crmEnabled(Request $request): bool
+    {
+        $tenant = $request->attributes->get('tenant');
+
+        return $tenant instanceof Tenant && app(ModuleStore::class)->isEnabled($tenant, ApplyAgentEvents::MODULE);
+    }
+
     private function leadGrant(Request $request, Lead $lead): AgentGrant
     {
         $grant = $this->access->grant($this->user($request), $lead->agent_id);
         abort_unless($grant !== null && $grant->allows(AgentAbility::ViewConversations), 404);
+        abort_if($grant->ownLeadsOnly && $lead->owner_id !== $this->user($request)->id, 404);
 
         return $grant;
     }

@@ -37,12 +37,13 @@ final class Orders
 
     /**
      * @param  list<string>  $phoneNumberIds
+     * @param  array{numbers: list<string>, contacts: array<string, true>}|null  $own  where only some contacts may be seen
      * @return array{rows: list<Order>, total: int}
      */
-    public function page(Tenant $tenant, array $phoneNumberIds, string $status, int $perPage, int $page): array
+    public function page(Tenant $tenant, array $phoneNumberIds, string $status, int $perPage, int $page, ?array $own = null): array
     {
-        return $this->store->scoped($tenant, function (Connection $db) use ($phoneNumberIds, $status, $perPage, $page): array {
-            $query = $db->table('modulos.pedidos')->whereIn('phone_number_id', $phoneNumberIds)->where('estado', $status);
+        return $this->store->scoped($tenant, function (Connection $db) use ($phoneNumberIds, $status, $perPage, $page, $own): array {
+            $query = $this->visible($db, $phoneNumberIds, $own)->where('estado', $status);
 
             return [
                 'total' => (clone $query)->count(),
@@ -63,6 +64,34 @@ final class Orders
             $db,
             $db->table('modulos.pedidos')->whereIn('phone_number_id', $phoneNumberIds)->where('telefono', $telefono)->where('estado', 'confirmado')->orderByDesc('id')->limit(20),
         ));
+    }
+
+    /**
+     * Every order taken, oldest first, for the export.
+     *
+     * @param  list<string>  $phoneNumberIds
+     * @param  array{numbers: list<string>, contacts: array<string, true>}|null  $own
+     * @return list<Order>
+     */
+    public function taken(Tenant $tenant, array $phoneNumberIds, ?array $own = null, int $limit = 20000): array
+    {
+        return $this->store->scoped($tenant, fn (Connection $db): array => $this->withItems(
+            $db,
+            $this->visible($db, $phoneNumberIds, $own)->where('estado', 'confirmado')->orderBy('id')->limit($limit),
+        ));
+    }
+
+    /**
+     * @param  list<string>  $phoneNumberIds
+     * @param  array{numbers: list<string>, contacts: array<string, true>}|null  $own
+     */
+    private function visible(Connection $db, array $phoneNumberIds, ?array $own): Builder
+    {
+        $query = $db->table('modulos.pedidos')->whereIn('phone_number_id', $phoneNumberIds);
+
+        return $own === null ? $query : $query->where(fn (Builder $w) => $w
+            ->whereNotIn('phone_number_id', $own['numbers'])
+            ->orWhereIn($db->raw("phone_number_id || ':' || telefono"), array_keys($own['contacts'])));
     }
 
     /**

@@ -1,5 +1,5 @@
 import { Head, Link } from '@inertiajs/react';
-import { ShoppingCart } from 'lucide-react';
+import { Download, ShoppingCart } from 'lucide-react';
 import Heading from '@/components/heading';
 import { EmptyState } from '@/components/portal/empty-state';
 import { FilterSelect } from '@/components/portal/filter-select';
@@ -7,7 +7,9 @@ import { money, OrderItems } from '@/components/portal/order-card';
 import type { Order } from '@/components/portal/order-card';
 import { Pagination } from '@/components/portal/pagination';
 import { formatDateTime } from '@/lib/format';
+import { Button } from '@/components/ui/button';
 import { show as showLead } from '@/routes/leads';
+import { exportMethod as exportOrders } from '@/routes/orders';
 import type { Option, Paginated } from '@/types';
 
 type Row = Order & {
@@ -23,6 +25,7 @@ type Props = {
     statuses: Option[];
     agents: { id: number; name: string }[];
     agent: number | null;
+    canExport: boolean;
 };
 
 export default function OrdersIndex({
@@ -32,6 +35,7 @@ export default function OrdersIndex({
     statuses,
     agents,
     agent,
+    canExport,
 }: Props) {
     const title = `${label.charAt(0).toUpperCase()}${label.slice(1)}s`;
 
@@ -39,10 +43,25 @@ export default function OrdersIndex({
         <>
             <Head title={title} />
             <div className="flex flex-col gap-6 p-4">
-                <Heading
-                    title={title}
-                    description="Lo que tomó el agente. Se toma recién cuando la persona confirma el resumen; hasta entonces figura como sin confirmar."
-                />
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                    <Heading
+                        title={title}
+                        description="Lo que tomó el agente. Se toma recién cuando la persona confirma el resumen; hasta entonces figura como sin confirmar."
+                    />
+                    {canExport && (
+                        <Button variant="outline" asChild>
+                            <a
+                                href={exportOrders.url(
+                                    agent === null
+                                        ? undefined
+                                        : { query: { agent } },
+                                )}
+                            >
+                                <Download /> Exportar a Excel (CSV)
+                            </a>
+                        </Button>
+                    )}
+                </div>
                 <div className="flex flex-wrap gap-3">
                     <FilterSelect
                         name="status"

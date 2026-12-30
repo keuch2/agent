@@ -50,6 +50,8 @@ CREATE TABLE IF NOT EXISTS modulos.catalogo_modulos (
     campos      jsonb   NOT NULL DEFAULT '[]',
     disponible  boolean NOT NULL DEFAULT false       -- false = todavia no esta hecho: no se puede activar
 );
+-- "portal": el modulo solo cambia el portal. El agente no se entera: no pasa por el motor por tenerlo.
+ALTER TABLE modulos.catalogo_modulos ADD COLUMN IF NOT EXISTS ambito text NOT NULL DEFAULT 'agente';
 
 INSERT INTO modulos.catalogo_modulos (clave, nombre, descripcion, orden, requiere, campos, disponible) VALUES
 ('mensajes_seguidos', 'Mensajes seguidos', 'Junta los mensajes que una persona manda uno atrás del otro y responde una sola vez.', 10, '[]',
@@ -71,9 +73,11 @@ INSERT INTO modulos.catalogo_modulos (clave, nombre, descripcion, orden, requier
    {"clave":"plantilla","etiqueta":"Plantilla de WhatsApp para avisar al vendedor (vacío: solo email)","tipo":"texto","defecto":"","max":80,"opcional":true},
    {"clave":"idioma","etiqueta":"Idioma de la plantilla","tipo":"texto","defecto":"es","max":10}]', true),
 ('temas', 'Derivación por tema', 'El agente clasifica cada derivación en un tema de la empresa (ventas, reclamos, soporte…). Cada tema puede tener su email, y las reglas de reparto pueden mandarlo a ciertos vendedores.', 70,
- '[["dato:temas_cargados"]]', '[]', true)
+ '[["dato:temas_cargados"]]', '[]', true),
+('crm', 'CRM', 'En el portal: el lead cambia de etapa solo cuando el agente lo califica, le toma un pedido o lo deriva; queda el historial de etapas con fecha y autor, y el vendedor marca la venta con su monto.', 80, '[]', '[]', true)
 ON CONFLICT (clave) DO UPDATE SET nombre = EXCLUDED.nombre, descripcion = EXCLUDED.descripcion, orden = EXCLUDED.orden,
     requiere = EXCLUDED.requiere, campos = EXCLUDED.campos, disponible = EXCLUDED.disponible;
+UPDATE modulos.catalogo_modulos SET ambito = 'portal' WHERE clave IN ('crm');
 
 -- Catalogo de la empresa. Una fila por articulo que se puede vender: las filas
 -- con el mismo "nombre" son variantes de un producto (talle, color, tamaño).
@@ -322,7 +326,8 @@ LANGUAGE sql STABLE AS $$
     SELECT coalesce((
         SELECT jsonb_build_object('empresa_id', n.empresa_id, 'datos', n.datos, 'modulos', m.modulos, 'usa_motor', m.modulos <> '{}')
         FROM modulos.numeros n,
-             LATERAL (SELECT coalesce(jsonb_object_agg(e.modulo, e.config), '{}') AS modulos FROM modulos.efectivos(n.empresa_id) e) m
+             LATERAL (SELECT coalesce(jsonb_object_agg(e.modulo, e.config), '{}') AS modulos
+                      FROM modulos.efectivos(n.empresa_id) e JOIN modulos.catalogo_modulos c ON c.clave = e.modulo AND c.ambito = 'agente') m
         WHERE n.phone_number_id = p_numero
     ), '{"usa_motor": false}')
 $$;

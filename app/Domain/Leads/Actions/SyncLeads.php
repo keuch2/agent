@@ -26,6 +26,7 @@ final class SyncLeads
     public function __construct(
         private readonly AgentData $data,
         private readonly EnsureLeadStages $stages,
+        private readonly ApplyAgentEvents $events,
     ) {}
 
     /**
@@ -81,6 +82,8 @@ final class SyncLeads
         foreach (array_chunk(array_values($contacts), self::CHUNK) as $chunk) {
             $this->upsert($chunk, $entry);
         }
+
+        $this->events->handle($withContacts);
     }
 
     /**

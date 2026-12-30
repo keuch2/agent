@@ -4,6 +4,7 @@ namespace App\Domain\Leads\Actions;
 
 use App\Domain\Agents\Models\Agent;
 use App\Domain\Leads\Models\LeadStage;
+use App\Domain\Modules\ModuleStore;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -40,8 +41,10 @@ final class EnsureLeadStages
                 }
 
                 $ids = [];
-                foreach (LeadStage::DEFAULTS as $position => [$name, $kind]) {
-                    $stage = new LeadStage(['agent_id' => $agent->id, 'name' => $name, 'position' => $position, 'kind' => $kind]);
+                $crm = app(ModuleStore::class)->isEnabled($agent->tenant, ApplyAgentEvents::MODULE);
+
+                foreach ($crm ? LeadStage::CRM_DEFAULTS : LeadStage::DEFAULTS as $position => $default) {
+                    $stage = new LeadStage(['agent_id' => $agent->id, 'name' => $default[0], 'position' => $position, 'kind' => $default[1], 'trigger' => $default[2] ?? null]);
                     $stage->tenant_id = $agent->tenant_id;
                     $stage->save();
                     $ids[] = $stage->id;

@@ -1,10 +1,15 @@
 import { Form, Head, Link, router } from '@inertiajs/react';
-import { ArrowLeft, Trash2, UserRoundCheck } from 'lucide-react';
+import {
+    ArrowLeft,
+    BadgeDollarSign,
+    Trash2,
+    UserRoundCheck,
+} from 'lucide-react';
 import { useState } from 'react';
 import LeadController from '@/actions/App/Http/Controllers/Portal/LeadController';
 import InputError from '@/components/input-error';
 import { NativeSelect } from '@/components/native-select';
-import { OrderCard } from '@/components/portal/order-card';
+import { money, OrderCard } from '@/components/portal/order-card';
 import type { Order } from '@/components/portal/order-card';
 import { ConversationThread } from '@/components/portal/conversation-thread';
 import type { Event, Message } from '@/components/portal/conversation-thread';
@@ -13,6 +18,14 @@ import { TagsField } from '@/components/portal/tags-field';
 import type { Stage } from '@/components/portal/funnel-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { formatDateTime } from '@/lib/format';
@@ -62,6 +75,27 @@ type Props = {
     } | null;
     orders: { label: string; rows: Order[] } | null;
     seller: { name: string; since: string } | null;
+    crm: {
+        history: {
+            id: number;
+            at: string;
+            from: string | null;
+            to: string;
+            kind: string;
+            author: string;
+            note: string | null;
+        }[];
+        sales: {
+            id: number;
+            at: string;
+            amount: number;
+            currency: string;
+            note: string | null;
+        }[];
+        currency: string;
+        canSell: boolean;
+        canLose: boolean;
+    } | null;
     events: Event[];
 };
 
@@ -111,8 +145,10 @@ export default function LeadShow({
     profile,
     orders,
     seller,
+    crm,
     events,
 }: Props) {
+    const [closing, setClosing] = useState<'sale' | 'lost' | null>(null);
     const title = lead.display_name ?? lead.phone;
     const stage = stages.find((s) => s.id === lead.lead_stage_id);
     const [tags, setTags] = useState(lead.tags);
@@ -382,6 +418,92 @@ export default function LeadShow({
                                 }
                             />
                         </dl>
+                        {crm && (
+                            <div className="mt-4 border-t pt-3">
+                                <h3 className="text-sm font-medium">Venta</h3>
+                                {crm.sales.length > 0 && (
+                                    <ul className="divide-y text-sm">
+                                        {crm.sales.map((sale) => (
+                                            <li
+                                                key={sale.id}
+                                                className="flex justify-between gap-3 py-1.5"
+                                            >
+                                                <span className="text-muted-foreground">
+                                                    {formatDateTime(sale.at)}
+                                                    {sale.note &&
+                                                        ` · ${sale.note}`}
+                                                </span>
+                                                <span className="font-medium tabular-nums">
+                                                    {money(
+                                                        sale.amount,
+                                                        sale.currency,
+                                                    )}
+                                                </span>
+                                            </li>
+                                        ))}
+                                    </ul>
+                                )}
+                                {(crm.canSell || crm.canLose) && (
+                                    <div className="mt-2 flex flex-wrap gap-2">
+                                        {crm.canSell && (
+                                            <Button
+                                                size="sm"
+                                                onClick={() =>
+                                                    setClosing('sale')
+                                                }
+                                            >
+                                                <BadgeDollarSign /> Marcar venta
+                                            </Button>
+                                        )}
+                                        {crm.canLose && (
+                                            <Button
+                                                size="sm"
+                                                variant="outline"
+                                                onClick={() =>
+                                                    setClosing('lost')
+                                                }
+                                            >
+                                                No se concretó
+                                            </Button>
+                                        )}
+                                    </div>
+                                )}
+                                {crm.history.length > 0 && (
+                                    <>
+                                        <h3 className="mt-4 text-sm font-medium">
+                                            Historial de etapas
+                                        </h3>
+                                        <ol className="divide-y text-sm">
+                                            {crm.history.map((change) => (
+                                                <li
+                                                    key={change.id}
+                                                    className="py-1.5"
+                                                >
+                                                    <p>
+                                                        {change.from &&
+                                                        change.from !==
+                                                            change.to
+                                                            ? `${change.from} → `
+                                                            : ''}
+                                                        <span className="font-medium">
+                                                            {change.to}
+                                                        </span>
+                                                    </p>
+                                                    <p className="text-xs text-muted-foreground">
+                                                        {formatDateTime(
+                                                            change.at,
+                                                        )}{' '}
+                                                        · {change.author}
+                                                        {change.note &&
+                                                            ` · ${change.note}`}
+                                                    </p>
+                                                </li>
+                                            ))}
+                                        </ol>
+                                    </>
+                                )}
+                            </div>
+                        )}
                         {profile && (
                             <div className="mt-4 border-t pt-3">
                                 <h3 className="text-sm font-medium">
@@ -471,7 +593,104 @@ export default function LeadShow({
                     </section>
                 </div>
             </div>
+            {crm && (
+                <ClosingDialog
+                    leadId={lead.id}
+                    kind={closing}
+                    currency={crm.currency}
+                    onClose={() => setClosing(null)}
+                />
+            )}
         </>
+    );
+}
+
+function ClosingDialog({
+    leadId,
+    kind,
+    currency,
+    onClose,
+}: {
+    leadId: number;
+    kind: 'sale' | 'lost' | null;
+    currency: string;
+    onClose: () => void;
+}) {
+    const sale = kind === 'sale';
+
+    return (
+        <Dialog
+            open={kind !== null}
+            onOpenChange={(value) => !value && onClose()}
+        >
+            <DialogContent>
+                <DialogHeader>
+                    <DialogTitle>
+                        {sale ? 'Marcar venta' : 'No se concretó'}
+                    </DialogTitle>
+                    <DialogDescription>
+                        {sale
+                            ? 'El lead pasa a la etapa de venta y el monto queda en su historial.'
+                            : 'El lead pasa a la etapa de no concretado, con el motivo.'}
+                    </DialogDescription>
+                </DialogHeader>
+                {kind !== null && (
+                    <Form
+                        {...(sale
+                            ? LeadController.sale.form(leadId)
+                            : LeadController.lose.form(leadId))}
+                        options={{ preserveScroll: true }}
+                        onSuccess={onClose}
+                        className="space-y-4"
+                    >
+                        {({ processing, errors }) => (
+                            <>
+                                {sale && (
+                                    <Field
+                                        id="amount"
+                                        label={`Monto (${currency})`}
+                                        error={errors.amount}
+                                    >
+                                        <Input
+                                            id="amount"
+                                            name="amount"
+                                            type="number"
+                                            min={0}
+                                            step="0.01"
+                                            required
+                                        />
+                                    </Field>
+                                )}
+                                <Field
+                                    id="note"
+                                    label={sale ? 'Nota (opcional)' : 'Motivo'}
+                                    error={errors.note}
+                                >
+                                    <Input
+                                        id="note"
+                                        name="note"
+                                        maxLength={500}
+                                        required={!sale}
+                                    />
+                                </Field>
+                                <DialogFooter>
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        onClick={onClose}
+                                    >
+                                        Cancelar
+                                    </Button>
+                                    <Button disabled={processing}>
+                                        Guardar
+                                    </Button>
+                                </DialogFooter>
+                            </>
+                        )}
+                    </Form>
+                )}
+            </DialogContent>
+        </Dialog>
     );
 }
 

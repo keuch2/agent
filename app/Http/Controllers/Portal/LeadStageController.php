@@ -30,7 +30,7 @@ class LeadStageController extends PortalController
         $existing = LeadStage::query()->where('agent_id', $agent->id)->orderBy('position')->get()->keyBy('id');
         $old = $existing->map(fn (LeadStage $s) => $s->only(['id', 'name', 'kind']))->values()->all();
 
-        /** @var array<int, array{id?: int|null, name: string, kind: string}> $stages */
+        /** @var array<int, array{id?: int|null, name: string, kind: string, trigger?: string|null}> $stages */
         $stages = $request->validated('stages');
 
         foreach ($stages as $stage) {
@@ -45,6 +45,9 @@ class LeadStageController extends PortalController
             foreach (array_values($stages) as $position => $data) {
                 $stage = isset($data['id']) ? $existing[$data['id']] : new LeadStage(['agent_id' => $agent->id]);
                 $stage->fill(['name' => trim($data['name']), 'kind' => $data['kind'], 'position' => $position]);
+                if (array_key_exists('trigger', $data)) {
+                    $stage->trigger = $data['kind'] === 'open' ? $data['trigger'] : null;
+                }
                 $stage->tenant_id = $agent->tenant_id;
                 $stage->save();
                 $kept[] = $stage->id;

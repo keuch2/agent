@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Portal;
 
+use App\Domain\Leads\Actions\ApplyAgentEvents;
 use App\Domain\Leads\Enums\LeadStageKind;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
@@ -26,6 +27,7 @@ class LeadStagesRequest extends FormRequest
             'stages.*.id' => ['nullable', 'integer', 'distinct'],
             'stages.*.name' => ['required', 'string', 'max:40', 'distinct:ignore_case'],
             'stages.*.kind' => ['required', Rule::enum(LeadStageKind::class)],
+            'stages.*.trigger' => ['nullable', Rule::in(array_keys(ApplyAgentEvents::TRIGGER_LABELS)), 'distinct'],
         ];
     }
 

@@ -45,7 +45,7 @@ class UserController extends Controller
                 'two_factor' => $user->hasConfirmedTwoFactor(),
                 'is_current' => $user->is($request->user()),
                 'agents' => ($assignments[$user->id] ?? collect())
-                    ->map(fn (AgentAssignment $a) => $a->only(['agent_id', ...AgentAssignment::PERMISSIONS]))
+                    ->map(fn (AgentAssignment $a) => $a->only(['agent_id', ...AgentAssignment::PERMISSIONS, 'own_leads_only']))
                     ->values(),
             ]);
 

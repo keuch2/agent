@@ -6,9 +6,11 @@ use App\Domain\Agents\AgentAccess;
 use App\Domain\Agents\AgentGrant;
 use App\Domain\Agents\Data\PhoneFormatter;
 use App\Domain\Agents\Enums\AgentAbility;
+use App\Domain\Leads\Models\Lead;
 use App\Domain\Tenancy\Models\Tenant;
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
@@ -70,6 +72,47 @@ abstract class PortalController extends Controller
     protected function agentOptions(Collection $grants): array
     {
         return array_values($grants->map(fn (AgentGrant $g) => ['id' => $g->agent->id, 'name' => $g->agent->name])->all());
+    }
+
+    /**
+     * Leaves only the leads the user owns for the agents where that is all
+     * they may see.
+     *
+     * @param  Builder<Lead>  $query
+     * @param  Collection<int, AgentGrant>  $grants
+     * @return Builder<Lead>
+     */
+    protected function ownLeads(Builder $query, Collection $grants, User $user): Builder
+    {
+        $restricted = $grants->filter(fn (AgentGrant $g) => $g->ownLeadsOnly)->keys()->all();
+
+        return $restricted === []
+            ? $query
+            : $query->where(fn (Builder $w) => $w->whereNotIn('agent_id', $restricted)->orWhere('owner_id', $user->id));
+    }
+
+    /**
+     * Contacts ("phone_number_id:telefono") the user may see where they only
+     * see their own leads; null when nothing is restricted.
+     *
+     * @param  Collection<int, AgentGrant>  $grants
+     * @return array{numbers: list<string>, contacts: array<string, true>}|null
+     */
+    protected function ownContacts(Collection $grants, User $user): ?array
+    {
+        $restricted = $grants->filter(fn (AgentGrant $g) => $g->ownLeadsOnly);
+        if ($restricted->isEmpty()) {
+            return null;
+        }
+
+        $contacts = [];
+        foreach (Lead::query()->whereIn('agent_id', $restricted->keys()->all())->where('owner_id', $user->id)->get(['agent_id', 'telefono']) as $lead) {
+            foreach ($restricted[$lead->agent_id]->phoneNumberIds() as $number) {
+                $contacts["{$number}:{$lead->telefono}"] = true;
+            }
+        }
+
+        return ['numbers' => $this->phoneNumberIds($restricted), 'contacts' => $contacts];
     }
 
     protected function timezone(Request $request): string

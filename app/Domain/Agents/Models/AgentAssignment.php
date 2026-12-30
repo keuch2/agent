@@ -22,8 +22,9 @@ use Illuminate\Database\Eloquent\Relations\Pivot;
  * @property bool $can_view_stats
  * @property bool $can_view_full_phone
  * @property bool $can_export
+ * @property bool $own_leads_only only the leads the user owns; then no actions, statistics or broadcasts
  */
-#[Fillable(['tenant_id', 'agent_id', 'user_id', 'can_view_conversations', 'can_manage_leads', 'can_manage_broadcasts', 'can_view_actions', 'can_view_stats', 'can_view_full_phone', 'can_export'])]
+#[Fillable(['tenant_id', 'agent_id', 'user_id', 'can_view_conversations', 'can_manage_leads', 'can_manage_broadcasts', 'can_view_actions', 'can_view_stats', 'can_view_full_phone', 'can_export', 'own_leads_only'])]
 class AgentAssignment extends Pivot
 {
     use BelongsToTenant;
@@ -36,7 +37,7 @@ class AgentAssignment extends Pivot
 
     protected function casts(): array
     {
-        return array_fill_keys(self::PERMISSIONS, 'boolean');
+        return array_fill_keys([...self::PERMISSIONS, 'own_leads_only'], 'boolean');
     }
 
     /**

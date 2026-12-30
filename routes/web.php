@@ -31,6 +31,8 @@ Route::middleware(['auth', 'tenant'])->group(function () {
     Route::get('leads/export-conversations', [LeadController::class, 'exportConversations'])->name('leads.export-conversations');
     Route::get('leads/{lead}', [LeadController::class, 'show'])->whereNumber('lead')->name('leads.show');
     Route::put('leads/{lead}', [LeadController::class, 'update'])->whereNumber('lead')->name('leads.update');
+    Route::post('leads/{lead}/sale', [LeadController::class, 'sale'])->whereNumber('lead')->name('leads.sale');
+    Route::post('leads/{lead}/lost', [LeadController::class, 'lose'])->whereNumber('lead')->name('leads.lost');
     Route::post('leads', [LeadController::class, 'store'])->name('leads.store');
     Route::post('leads/import', [LeadController::class, 'import'])->name('leads.import');
     Route::post('leads/bulk', [LeadController::class, 'bulk'])->name('leads.bulk');
@@ -69,6 +71,7 @@ Route::middleware(['auth', 'tenant'])->group(function () {
     Route::post('catalog/{product}', [ProductController::class, 'update'])->whereNumber('product')->name('catalog.update');   // POST: carries files
     Route::delete('catalog/{product}', [ProductController::class, 'destroy'])->whereNumber('product')->name('catalog.destroy');
     Route::get('orders', [OrderController::class, 'index'])->name('orders.index');
+    Route::get('orders/export', [OrderController::class, 'export'])->name('orders.export');
     Route::get('sellers', [SellerController::class, 'index'])->name('sellers.index');
     Route::post('sellers', [SellerController::class, 'store'])->name('sellers.store');
     Route::put('sellers/{seller}', [SellerController::class, 'update'])->whereNumber('seller')->name('sellers.update');

@@ -19,8 +19,9 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property string $name
  * @property int $position
  * @property LeadStageKind $kind
+ * @property string|null $trigger what the agent does that moves a lead here (CRM module)
  */
-#[Fillable(['tenant_id', 'agent_id', 'name', 'position', 'kind'])]
+#[Fillable(['tenant_id', 'agent_id', 'name', 'position', 'kind', 'trigger'])]
 class LeadStage extends Model
 {
     use BelongsToTenant;
@@ -33,6 +34,16 @@ class LeadStage extends Model
         ['Propuesta enviada', LeadStageKind::Open],
         ['Ganado', LeadStageKind::Won],
         ['Perdido', LeadStageKind::Lost],
+    ];
+
+    /** Funnel of an agent whose tenant has the CRM module: name, kind, trigger. */
+    public const array CRM_DEFAULTS = [
+        ['Nuevo', LeadStageKind::Open, null],
+        ['Calificado', LeadStageKind::Open, 'calificado'],
+        ['Pedido tomado', LeadStageKind::Open, 'pedido_tomado'],
+        ['Derivado', LeadStageKind::Open, 'derivado'],
+        ['Vendido', LeadStageKind::Won, null],
+        ['No concretado', LeadStageKind::Lost, null],
     ];
 
     protected function casts(): array
@@ -49,10 +60,10 @@ class LeadStage extends Model
     }
 
     /**
-     * @return array{id: int, name: string, kind: string}
+     * @return array{id: int, name: string, kind: string, trigger: string|null}
      */
     public function toOption(): array
     {
-        return ['id' => $this->id, 'name' => $this->name, 'kind' => $this->kind->value];
+        return ['id' => $this->id, 'name' => $this->name, 'kind' => $this->kind->value, 'trigger' => $this->trigger];
     }
 }

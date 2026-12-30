@@ -91,6 +91,18 @@ final class ModuleStore
         }
     }
 
+    /**
+     * Currency of the tenant's prices and sales.
+     */
+    public function currency(Tenant $tenant): string
+    {
+        try {
+            return (string) ($this->for($tenant, fn (Connection $db) => $db->table('modulos.empresas')->value('moneda')) ?? 'PYG');
+        } catch (Throwable) {
+            return 'PYG';
+        }
+    }
+
     public function isEnabled(Tenant $tenant, string $module): bool
     {
         return in_array($module, $this->enabled($tenant), true);

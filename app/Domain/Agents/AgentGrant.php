@@ -16,6 +16,7 @@ final readonly class AgentGrant
     public function __construct(
         public Agent $agent,
         public array $abilities,
+        public bool $ownLeadsOnly = false,
     ) {}
 
     public function allows(AgentAbility $ability): bool

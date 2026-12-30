@@ -191,6 +191,34 @@ final class AgentData
     }
 
     /**
+     * Events of the given types written after an event id, oldest first.
+     *
+     * @param  list<string>  $phoneNumberIds
+     * @param  list<string>  $types
+     * @return list<array{id: int, telefono: string, tipo: string, datos: array<string, mixed>, creado: string}>
+     */
+    public function eventsAfter(array $phoneNumberIds, int $afterId, array $types, int $limit): array
+    {
+        if ($phoneNumberIds === []) {
+            return [];
+        }
+
+        return array_values(array_map(fn ($row): array => [
+            'id' => (int) $row->id,
+            'telefono' => (string) $row->telefono,
+            'tipo' => (string) $row->tipo,
+            'datos' => (array) json_decode((string) $row->datos, true),
+            'creado' => (string) $row->creado,
+        ], $this->db()->select('
+            SELECT id, telefono, tipo, datos, creado
+              FROM eventos
+             WHERE phone_number_id = ANY(CAST(? AS text[])) AND id > ? AND tipo = ANY(CAST(? AS text[]))
+             ORDER BY id
+             LIMIT ?
+        ', [$this->pgArray($phoneNumberIds), $afterId, $this->pgArray($types), $limit])));
+    }
+
+    /**
      * Actions: handovers (from the memory) and the events of ACTION_EVENTS,
      * most recent first.
      *
