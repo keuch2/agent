@@ -50,7 +50,11 @@ function split(hours: number): { amount: number; unit: string } {
 function wait(hours: number): string {
     const { amount, unit } = split(hours);
 
-    return `${amount} ${UNITS.find((u) => u.value === unit)?.label}`;
+    const one = { minutos: 'minuto', horas: 'hora', dias: 'día' }[unit];
+
+    return amount === 1
+        ? `1 ${one}`
+        : `${amount} ${UNITS.find((u) => u.value === unit)?.label}`;
 }
 
 function StepDialog({
@@ -257,7 +261,7 @@ export default function FollowUpsIndex({
                             >
                                 <div className="min-w-0">
                                     <p className="font-medium">
-                                        Paso {step.orden} · a los{' '}
+                                        Paso {step.orden} · después de{' '}
                                         {wait(step.horas)}{' '}
                                         {step.plantilla ? (
                                             <Badge variant="secondary">

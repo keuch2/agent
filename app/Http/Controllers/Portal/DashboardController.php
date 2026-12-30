@@ -7,13 +7,18 @@ use App\Domain\Agents\Data\AgentData;
 use App\Domain\Agents\Enums\AgentAbility;
 use App\Domain\Agents\Models\AgentPhoneNumber;
 use App\Domain\Agents\Support\CreditQuota;
+use App\Domain\Modules\ModuleStore;
+use App\Domain\Modules\SalesBoard;
 use App\Domain\Tenancy\Models\Tenant;
 use App\Domain\Tenancy\Support\BusinessHours;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Log;
 use Inertia\Inertia;
 use Inertia\Response;
+use Throwable;
 
 /**
  * Summary of the agents' activity for the chosen period, compared with the
@@ -23,7 +28,7 @@ class DashboardController extends PortalController
 {
     public const array PERIODS = [7, 30, 90];
 
-    public function __invoke(Request $request, AgentData $data): Response
+    public function __invoke(Request $request, AgentData $data, SalesBoard $board): Response
     {
         /** @var User $user */
         $user = $request->user();
@@ -65,7 +70,26 @@ class DashboardController extends PortalController
             'heatmap' => $current['heatmap'],
             'businessHours' => $hours->toArray(),
             'credits' => $this->credits($data, $tenant, $user),
+            'board' => $this->board($board, $tenant, $this->grants($request, AgentAbility::ViewStats), $from, $to),
+            'currency' => app(ModuleStore::class)->currency($tenant),
         ]);
+    }
+
+    /**
+     * Sales board; null without the module or if n8n cannot be read.
+     *
+     * @param  Collection<int, AgentGrant>  $grants
+     * @return array<string, mixed>|null
+     */
+    private function board(SalesBoard $board, Tenant $tenant, Collection $grants, CarbonImmutable $from, CarbonImmutable $to): ?array
+    {
+        try {
+            return $board->build($tenant, $grants, $from, $to);
+        } catch (Throwable $e) {
+            Log::warning('No se pudo armar el tablero de ventas', ['error' => $e->getMessage()]);
+
+            return null;
+        }
     }
 
     /**

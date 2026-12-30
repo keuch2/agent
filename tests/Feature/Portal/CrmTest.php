@@ -1,6 +1,7 @@
 <?php
 
 use App\Domain\Agents\Models\AgentAssignment;
+use App\Domain\Leads\Actions\MoveLead;
 use App\Domain\Leads\Models\Lead;
 use App\Domain\Leads\Models\LeadSale;
 use App\Domain\Leads\Models\LeadStage;
@@ -10,6 +11,7 @@ use App\Domain\Tenancy\Actions\InviteTenantUser;
 use App\Domain\Tenancy\Enums\TenantRole;
 use App\Domain\Tenancy\Models\Tenant;
 use App\Domain\Tenancy\TenantContext;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
@@ -107,6 +109,10 @@ it('writes down who changed the stage by hand, and lets the admin choose what mo
     $this->put(route('leads.update', $lead), ['lead_stage_id' => $stages[1]->id, 'notes' => 'Sin cambio de etapa'])->assertSessionHasNoErrors();
     expect(historyOf($lead))->toBe([['Nuevo', 'Calificado', $this->admin->name]]);
 
+    // A time that comes with another offset (as n8n's database gives it) is the same instant in the history.
+    app(MoveLead::class)->handle(crmLead('595991000002'), $stages[2], null, null, CarbonImmutable::parse('2026-12-20T10:05:00-03:00'));
+    expect(LeadStageChange::on(TenantContext::ADMIN_CONNECTION)->where('lead_id', crmLead('595991000002')->id)->value('created_at')->toIso8601String())->toBe('2026-12-20T13:05:00+00:00');
+
     $payload = $stages->map(fn (LeadStage $s) => ['id' => $s->id, 'name' => $s->name, 'kind' => $s->kind->value, 'trigger' => $s->trigger])->all();
     $payload[1]['trigger'] = null;
     $payload[2]['trigger'] = 'calificado';
@@ -181,4 +187,57 @@ it('saves the own-leads-only switch from the users screen', function () {
 
     expect(AgentAssignment::on(TenantContext::ADMIN_CONNECTION)->where('user_id', $user->id)->value('own_leads_only'))->toBeTrue();
     $this->get(route('users.index'))->assertInertia(fn ($page) => $page->where('roles.1', ['value' => 'seller', 'label' => 'Vendedor']));
+});
+
+it('shows the sales board with only the blocks of the modules the tenant has', function () {
+    $owner = DB::connection('pgsql_owner');
+    $other = Tenant::factory()->create();
+    agentFor($other, '222');
+    $otherAdmin = tenantUser($other);
+    $this->actingAs($this->admin)->get(route('dashboard'))->assertInertia(fn ($page) => $page->where('board', null));
+
+    app(ModuleStore::class)->save($this->tenant, ['tablero' => ['active' => true, 'config' => ['precio_conversacion' => 0.05, 'moneda_precio' => 'USD']]]);
+    n8nMessage('111', '5491150000001', 'human', 'Hola desde Argentina', now()->subMinutes(5)->toIso8601String());
+    n8nMessage('111', '5491150000001', 'human', 'Sigo acá', now()->subMinute()->toIso8601String());   // same conversation
+    n8nMessage('111', '595991000001', 'ai', 'Respondido', now()->toIso8601String());
+    DB::connection('agentes')->table('n8n_chat_histories')->where('session_id', '111:595991000002')->update(['creado' => now()->subHour()]);
+
+    $this->get(route('dashboard'))->assertInertia(fn ($page) => $page
+        ->where('board.new.total', 3)
+        ->where('board.new.by_country', [['label' => 'Paraguay', 'count' => 2], ['label' => 'Argentina', 'count' => 1]])
+        ->where('board.new.by_origin', [['label' => 'Escribió directo', 'count' => 3]])
+        ->where('board.new.by_type', null)->where('board.sellers', null)
+        ->where('board.pending.unanswered', 1)->where('board.pending.follow_ups', null)->where('board.pending.repurchases', null)
+        ->where('board.usage.conversations', 3)->where('board.usage.price', 0.05)->where('board.usage.total', 0.15));
+
+    crmOn($this->tenant, 'tablero', 'calificacion', 'pedidos', 'reparto', 'seguimiento', 'recompra');
+    $seller = tenantUser($this->tenant, TenantRole::Seller);
+    $owner->table('modulos.vendedores')->insert(['empresa_id' => $this->tenant->id, 'nombre' => 'Ana', 'email' => 'ana@ejemplo.com', 'usuario_id' => $seller->id]);
+    $owner->table('modulos.campos')->insert(['empresa_id' => $this->tenant->id, 'clave' => 'tipo', 'etiqueta' => 'Tipo de cliente', 'tipo' => 'opcion', 'opciones' => '["Mayorista","Minorista"]']);
+    $owner->statement("SELECT modulos.recibir('111', '595991000001', 'a1', 'text', 'quiero', NULL, '{\"source_type\":\"ad\",\"headline\":\"Promo\"}')");
+    $owner->statement("SELECT modulos.accion('111', '595991000001', 'guardar_datos', '{\"tipo\":\"mayorista\"}')");
+    $owner->statement("SELECT modulos.accion('111', '595991000001', 'armar_pedido', '{\"items\":[{\"descripcion\":\"Torta\"}]}')");
+    $owner->statement("UPDATE modulos.pedidos SET actualizado = now() - interval '1 minute', total = 90000");
+    $owner->statement("SELECT modulos.recibir('111', '595991000001', 'a2', 'text', 'sí')");
+    $owner->statement("SELECT modulos.accion('111', '595991000001', 'confirmar_pedido', '{}')");
+    $owner->statement("SELECT modulos.derivar_a('111', '595991000001', 'Pedido')");
+    $owner->statement("SELECT modulos.derivar_a('111', '595991000002', 'Consulta')");
+    $owner->table('modulos.seguimientos')->insert(['phone_number_id' => '111', 'telefono' => '595991000002', 'empresa_id' => $this->tenant->id]);
+    $owner->table('modulos.compras')->insert(['empresa_id' => $this->tenant->id, 'phone_number_id' => '111', 'telefono' => '595991000002', 'fecha' => now()->subDays(25)->toDateString()]);
+
+    $this->get(route('leads.index'));
+    $this->actingAs($seller)->post(route('leads.sale', crmLead('595991000001')), ['amount' => '90000'])->assertNotFound();   // no agent assigned to this user
+    $this->actingAs($this->admin)->post(route('leads.sale', crmLead('595991000001')), ['amount' => '90000'])->assertSessionHasNoErrors();
+    LeadSale::on(TenantContext::ADMIN_CONNECTION)->update(['user_id' => $seller->id]);
+
+    $this->get(route('dashboard'))->assertInertia(fn ($page) => $page
+        ->where('board.new.by_origin', [['label' => 'Escribió directo', 'count' => 2], ['label' => 'Anuncio', 'count' => 1]])
+        ->where('board.new.by_type.label', 'Tipo de cliente')
+        ->where('board.new.by_type.rows', [['label' => 'Sin dato todavía', 'count' => 2], ['label' => 'Mayorista', 'count' => 1]])
+        ->where('board.sellers', [['name' => 'Ana', 'assigned' => 2, 'orders' => 1, 'order_total' => 90000, 'sales' => 1, 'sales_total' => 90000, 'conversion' => 50]])
+        ->where('board.with_orders', true)->where('board.pending.follow_ups', 1)->where('board.pending.repurchases', 1));
+
+    // Another tenant's board never counts this tenant's contacts.
+    app(ModuleStore::class)->save($other, ['tablero' => ['active' => true, 'config' => []]]);
+    $this->actingAs($otherAdmin)->get(route('dashboard'))->assertInertia(fn ($page) => $page->where('board.new.total', 0)->where('board.usage.conversations', 0));
 });

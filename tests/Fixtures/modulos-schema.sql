@@ -39,7 +39,7 @@ CREATE INDEX IF NOT EXISTS numeros_empresa_idx ON modulos.numeros (empresa_id);
 
 -- Modulos que existen. "requiere": lista de grupos; de cada grupo tiene que
 -- cumplirse al menos uno (otro modulo, o "dato:x"). "campos": lo que se puede
--- configurar, para que el portal arme el formulario ("tipo": entero, texto o si_no;
+-- configurar, para que el portal arme el formulario ("tipo": entero, numero, texto o si_no;
 -- "opcional": un texto que puede quedar vacio).
 CREATE TABLE IF NOT EXISTS modulos.catalogo_modulos (
     clave       text    PRIMARY KEY,
@@ -84,10 +84,13 @@ INSERT INTO modulos.catalogo_modulos (clave, nombre, descripcion, orden, requier
    {"clave":"avisar_vendedor","etiqueta":"Avisar al vendedor de la persona","tipo":"si_no","defecto":true},
    {"clave":"plantilla_cliente","etiqueta":"Plantilla de WhatsApp para escribirle a la persona (vacío: no se le escribe)","tipo":"texto","defecto":"","max":80,"opcional":true},
    {"clave":"idioma","etiqueta":"Idioma de la plantilla","tipo":"texto","defecto":"es","max":10}]', true),
-('crm', 'CRM', 'En el portal: el lead cambia de etapa solo cuando el agente lo califica, le toma un pedido o lo deriva; queda el historial de etapas con fecha y autor, y el vendedor marca la venta con su monto.', 80, '[]', '[]', true)
+('crm', 'CRM', 'En el portal: el lead cambia de etapa solo cuando el agente lo califica, le toma un pedido o lo deriva; queda el historial de etapas con fecha y autor, y el vendedor marca la venta con su monto.', 80, '[]', '[]', true),
+('tablero', 'Tablero de ventas', 'En el Inicio del portal: personas nuevas por país, tipo y origen, lo que hizo cada vendedor, lo que está esperando, y las conversaciones del mes al precio acordado. Cada bloque aparece si la empresa tiene el módulo que lo alimenta.', 110, '[]',
+ '[{"clave":"precio_conversacion","etiqueta":"Precio por conversación que ve la empresa (0: no se muestra)","tipo":"numero","defecto":0,"min":0,"max":1000000},
+   {"clave":"moneda_precio","etiqueta":"Moneda de ese precio","tipo":"texto","defecto":"USD","max":3}]', true)
 ON CONFLICT (clave) DO UPDATE SET nombre = EXCLUDED.nombre, descripcion = EXCLUDED.descripcion, orden = EXCLUDED.orden,
     requiere = EXCLUDED.requiere, campos = EXCLUDED.campos, disponible = EXCLUDED.disponible;
-UPDATE modulos.catalogo_modulos SET ambito = 'portal' WHERE clave IN ('crm');
+UPDATE modulos.catalogo_modulos SET ambito = 'portal' WHERE clave IN ('crm', 'tablero');
 
 -- Catalogo de la empresa. Una fila por articulo que se puede vender: las filas
 -- con el mismo "nombre" son variantes de un producto (talle, color, tamaño).
@@ -1282,6 +1285,37 @@ BEGIN
     RETURN 'La acción falló y no se pudo obtener ese dato. No lo inventes: decile a la persona que no lo podés confirmar ahora y ofrecé derivar su consulta.';
 END $$;
 
+-- ------------------------------------------------------------------ tablero
+
+-- Conversaciones de la empresa en un periodo, para el tablero del portal. Una
+-- conversacion es lo que una persona habla con el agente durante 24 horas: se
+-- abre con un mensaje suyo y los que manda en las 24 horas siguientes son la
+-- misma. La empresa es la de app.empresa_id (la fija el portal); la funcion
+-- corre con permisos de su dueño porque el portal no lee la memoria por este rol.
+CREATE OR REPLACE FUNCTION modulos.conversaciones(p_desde timestamptz, p_hasta timestamptz) RETURNS integer
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, public AS $$
+DECLARE
+    v_empresa bigint := nullif(current_setting('app.empresa_id', true), '')::bigint;
+    r record;
+    v_sesion text := '';
+    v_abre timestamptz;
+    v_n integer := 0;
+BEGIN
+    IF v_empresa IS NULL THEN RETURN 0; END IF;
+    FOR r IN SELECT h.session_id, h.creado FROM public.n8n_chat_histories h
+             WHERE h.creado >= p_desde - interval '24 hours' AND h.creado < p_hasta AND h.message->>'type' = 'human'
+               AND split_part(h.session_id, ':', 1) IN (SELECT n.phone_number_id FROM modulos.numeros n WHERE n.empresa_id = v_empresa)
+             ORDER BY h.session_id, h.creado LOOP
+        IF r.session_id <> v_sesion OR r.creado >= v_abre + interval '24 hours' THEN
+            v_sesion := r.session_id;
+            v_abre := r.creado;
+            IF r.creado >= p_desde THEN v_n := v_n + 1; END IF;
+        END IF;
+    END LOOP;
+    RETURN v_n;
+END $$;
+CREATE INDEX IF NOT EXISTS n8n_chat_histories_creado_idx ON public.n8n_chat_histories (creado);
+
 -- ----------------------------------------------------------------- permisos
 
 DO $$
@@ -1311,7 +1345,8 @@ END $$;
 REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA modulos FROM PUBLIC;
 DO $$ BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'portal_modulos') THEN
-        GRANT EXECUTE ON FUNCTION modulos.efectivos(bigint), modulos.avisos(bigint), modulos.dato_cumplido(bigint, text), modulos.ultimas_compras(bigint) TO portal_modulos;
+        GRANT EXECUTE ON FUNCTION modulos.efectivos(bigint), modulos.avisos(bigint), modulos.dato_cumplido(bigint, text), modulos.ultimas_compras(bigint),
+              modulos.conversaciones(timestamptz, timestamptz) TO portal_modulos;
     END IF;
 END $$;
 

@@ -237,6 +237,7 @@ export default function LeadShow({
                                         error={errors.lead_stage_id}
                                     >
                                         <NativeSelect
+                                            key={lead.lead_stage_id}
                                             id="lead_stage_id"
                                             name="lead_stage_id"
                                             defaultValue={
@@ -255,6 +256,7 @@ export default function LeadShow({
                                             error={errors.owner_id}
                                         >
                                             <NativeSelect
+                                                key={lead.owner_id}
                                                 id="owner_id"
                                                 name="owner_id"
                                                 defaultValue={

@@ -29,9 +29,9 @@ final class ApplyAgentEvents
     public const array TRIGGERS = ['calificado' => 'calificado', 'pedido_tomado' => 'pedido_tomado', 'aviso_email' => 'derivado'];
 
     public const array TRIGGER_LABELS = [
-        'calificado' => 'El agente tiene todos los datos obligatorios',
-        'pedido_tomado' => 'El agente toma un pedido',
-        'derivado' => 'El agente deriva la conversación',
+        'calificado' => 'Cuando el agente lo califica',
+        'pedido_tomado' => 'Cuando el agente le toma un pedido',
+        'derivado' => 'Cuando el agente lo deriva',
     ];
 
     private const int BATCH = 2000;

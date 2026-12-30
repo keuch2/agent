@@ -380,6 +380,73 @@ final class AgentData
     }
 
     /**
+     * Contacts whose first message ever falls in the period.
+     *
+     * @param  list<string>  $phoneNumberIds
+     * @return list<string> their `telefono`
+     */
+    public function newContacts(array $phoneNumberIds, CarbonImmutable $from, CarbonImmutable $to): array
+    {
+        if ($phoneNumberIds === []) {
+            return [];
+        }
+
+        $rows = $this->db()->select("
+            SELECT split_part(h.session_id, ':', 2) AS telefono
+              FROM n8n_chat_histories h
+             WHERE split_part(h.session_id, ':', 1) = ANY(CAST(? AS text[])) AND ".self::NOT_BROADCAST.'
+             GROUP BY h.session_id
+            HAVING min(h.creado) >= ? AND min(h.creado) < ?
+        ', [$this->pgArray($phoneNumberIds), $from->toIso8601String(), $to->toIso8601String()]);
+
+        return array_values(array_map(fn ($row): string => (string) $row->telefono, $rows));
+    }
+
+    /**
+     * Conversations of the last week whose last message is the contact's and
+     * has been waiting for more than 15 minutes.
+     *
+     * @param  list<string>  $phoneNumberIds
+     */
+    public function unanswered(array $phoneNumberIds): int
+    {
+        if ($phoneNumberIds === []) {
+            return 0;
+        }
+
+        return (int) $this->db()->scalar("
+            SELECT count(*)
+              FROM (SELECT DISTINCT ON (h.session_id) h.message->>'type' AS tipo, h.creado
+                      FROM n8n_chat_histories h
+                     WHERE split_part(h.session_id, ':', 1) = ANY(CAST(? AS text[])) AND h.creado > now() - interval '7 days'
+                     ORDER BY h.session_id, h.id DESC) u
+             WHERE u.tipo = 'human' AND u.creado < now() - interval '15 minutes'
+        ", [$this->pgArray($phoneNumberIds)]);
+    }
+
+    /**
+     * Contacts the agent assigned to each seller in the period (module "reparto").
+     *
+     * @param  list<string>  $phoneNumberIds
+     * @return array<string, int> seller name => contacts
+     */
+    public function assignedBySeller(array $phoneNumberIds, CarbonImmutable $from, CarbonImmutable $to): array
+    {
+        if ($phoneNumberIds === []) {
+            return [];
+        }
+
+        $rows = $this->db()->select("
+            SELECT datos->>'nombre' AS nombre, count(DISTINCT telefono) AS n
+              FROM eventos
+             WHERE phone_number_id = ANY(CAST(? AS text[])) AND tipo = 'asignado' AND creado >= ? AND creado < ? AND datos->>'nombre' IS NOT NULL
+             GROUP BY 1
+        ", [$this->pgArray($phoneNumberIds), $from->toIso8601String(), $to->toIso8601String()]);
+
+        return array_column(array_map(fn ($r) => ['nombre' => (string) $r->nombre, 'n' => (int) $r->n], $rows), 'n', 'nombre');
+    }
+
+    /**
      * AI credits consumed in [from, to), per phone number ID (table consumos,
      * written by n8n). Missing IDs consumed nothing.
      *

@@ -112,7 +112,7 @@ final class FollowUps
                 SELECT u.phone_number_id, u.telefono, u.fecha, u.detalle, u.fecha + CAST(? AS integer) AS vence
                   FROM modulos.ultimas_compras(?) u
                  WHERE u.phone_number_id = ANY(CAST(? AS text[])) AND u.fecha + CAST(? AS integer) <= CURRENT_DATE + CAST(? AS integer)
-                 ORDER BY vence DESC
+                 ORDER BY vence, u.telefono
                  LIMIT ?
             ', [$days, $tenant->id, '{'.implode(',', $phoneNumberIds).'}', $days, $withinDays, $limit])));
         });

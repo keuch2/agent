@@ -61,6 +61,9 @@ abstract class TestCase extends BaseTestCase
             DB::connection('pgsql_owner')->unprepared(str_replace('portal_modulos', (string) config('database.connections.pgsql.username'), $schema));
             DB::connection('pgsql_owner')->statement("COMMENT ON SCHEMA modulos IS '{$version}'");
         }
+
+        // The modules connection is outside the test's transaction: what a test wrote stays, so every test starts clean.
+        DB::connection('pgsql_owner')->statement('TRUNCATE modulos.empresas CASCADE');
     }
 
     protected function tearDown(): void

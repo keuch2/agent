@@ -322,7 +322,7 @@ class LeadController extends PortalController
 
         $stage = LeadStage::query()->where('agent_id', $lead->agent_id)->where('kind', $kind->value)->orderBy('position')->first();
         if ($stage === null) {
-            throw ValidationException::withMessages(['amount' => 'El embudo de este agente no tiene una etapa de ese tipo: agregala en "Editar etapas".', 'note' => 'El embudo de este agente no tiene una etapa de ese tipo.']);
+            throw ValidationException::withMessages(['amount' => 'El embudo de este agente no tiene una etapa de ese tipo: agregala en "Editar embudo".', 'note' => 'El embudo de este agente no tiene una etapa de ese tipo.']);
         }
 
         return [$tenant, $stage];

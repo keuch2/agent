@@ -6,6 +6,7 @@ use App\Domain\Leads\Models\Lead;
 use App\Domain\Leads\Models\LeadStage;
 use App\Domain\Leads\Models\LeadStageChange;
 use App\Models\User;
+use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 
 /**
@@ -45,7 +46,8 @@ final class MoveLead
             'user_id' => $user?->id,
             'author' => $user === null ? LeadStageChange::AGENT : $user->name,
             'note' => $note === null || trim($note) === '' ? null : mb_substr(trim($note), 0, 500),
-            'created_at' => $at ?? now(),
+            // In UTC: a time read from n8n carries its own offset, and the query would drop it.
+            'created_at' => CarbonImmutable::instance($at ?? now())->utc(),
         ]);
         $change->tenant_id = $lead->tenant_id;
         $change->save();

@@ -11,6 +11,8 @@ import { CreditsCard } from '@/components/portal/credits-card';
 import type { Credits } from '@/components/portal/credits-card';
 import { EmptyState } from '@/components/portal/empty-state';
 import { FilterSelect } from '@/components/portal/filter-select';
+import { SalesBoard } from '@/components/portal/sales-board';
+import type { SalesBoardData } from '@/components/portal/sales-board';
 import { Button } from '@/components/ui/button';
 import { formatDuration, formatNumber, formatPercent } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -55,6 +57,8 @@ type Props =
           heatmap: { weekday: number; hour: number; count: number }[];
           businessHours: BusinessHours;
           credits: Credits;
+          board: SalesBoardData | null;
+          currency: string;
       };
 
 const WEEKDAYS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
@@ -448,6 +452,9 @@ export default function Dashboard(props: Props) {
                     cells={props.heatmap}
                     businessHours={props.businessHours}
                 />
+                {props.board && (
+                    <SalesBoard board={props.board} currency={props.currency} />
+                )}
             </div>
         </>
     );
