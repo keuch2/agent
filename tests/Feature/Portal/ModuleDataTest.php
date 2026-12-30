@@ -1,0 +1,195 @@
+<?php
+
+use App\Domain\Agents\Models\Agent;
+use App\Domain\Leads\Models\Lead;
+use App\Domain\Modules\ModuleStore;
+use App\Domain\Tenancy\Enums\TenantRole;
+use App\Domain\Tenancy\Models\Tenant;
+use App\Domain\Tenancy\TenantContext;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+
+beforeEach(function () {
+    DB::connection('pgsql_owner')->statement('TRUNCATE modulos.empresas CASCADE');
+    Cache::flush();
+    Storage::fake('public');
+
+    $this->tenant = Tenant::factory()->create();
+    $this->agent = agentFor($this->tenant, '111');
+    $this->admin = tenantUser($this->tenant);
+});
+
+function turnOn(Tenant $tenant, string ...$modules): void
+{
+    app(ModuleStore::class)->save($tenant, array_fill_keys($modules, ['active' => true, 'config' => []]));
+}
+
+/** @return array<string, mixed> */
+function productPayload(array $overrides = []): array
+{
+    return [...['codigo' => 'REM-AZ-M', 'nombre' => 'Remera básica', 'variante' => 'Azul M', 'categoria' => 'Ropa', 'descripcion' => '', 'precio' => '85000', 'stock' => '12', 'activo' => '1'], ...$overrides];
+}
+
+function products(): array
+{
+    return DB::connection('pgsql_owner')->table('modulos.productos')->orderBy('codigo')->get()->map(fn ($p) => (array) $p)->all();
+}
+
+function csv(string $contents): UploadedFile
+{
+    return UploadedFile::fake()->createWithContent('catalogo.csv', $contents);
+}
+
+it('hides the catalogue and the data to ask for until Mister Co. turns the module on', function () {
+    $this->actingAs($this->admin)->get(route('catalog.index'))->assertNotFound();
+    $this->get(route('lead-fields.index'))->assertNotFound();
+    $this->post(route('catalog.store'), productPayload())->assertNotFound();
+    $this->get(route('dashboard'))->assertInertia(fn ($page) => $page->where('auth.can.manageCatalog', false)->where('auth.can.manageLeadFields', false));
+
+    turnOn($this->tenant, 'catalogo');
+
+    $this->get(route('catalog.index'))->assertOk()->assertInertia(fn ($page) => $page->component('catalog/index')->where('products', []));
+    $this->get(route('lead-fields.index'))->assertNotFound();
+    $this->get(route('dashboard'))->assertInertia(fn ($page) => $page->where('auth.can.manageCatalog', true)->where('auth.can.manageLeadFields', false));
+});
+
+it('is only for the administrators of the tenant', function () {
+    turnOn($this->tenant, 'catalogo', 'calificacion');
+
+    $this->actingAs(tenantUser($this->tenant, TenantRole::Viewer))->get(route('catalog.index'))->assertForbidden();
+    $this->post(route('catalog.store'), productPayload())->assertForbidden();
+    $this->get(route('lead-fields.index'))->assertForbidden();
+    $this->get(route('dashboard'))->assertInertia(fn ($page) => $page->where('auth.can.manageCatalog', false));
+});
+
+it('adds a product with its photo, and from then on the agent has a catalogue', function () {
+    turnOn($this->tenant, 'catalogo');
+    expect(agentModules('111')['modulos'])->toBe([]);
+
+    $this->actingAs($this->admin)
+        ->post(route('catalog.store'), productPayload(['imagen' => UploadedFile::fake()->image('remera.jpg')]))
+        ->assertSessionHasNoErrors();
+
+    $product = products()[0];
+    expect($product)->toMatchArray(['empresa_id' => $this->tenant->id, 'codigo' => 'REM-AZ-M', 'nombre' => 'Remera básica', 'precio' => '85000.00', 'stock' => 12, 'activo' => true])
+        ->and($product['imagen_url'])->toStartWith(Storage::disk('public')->url("catalogo/{$this->tenant->id}/"))
+        ->and(Storage::disk('public')->allFiles())->toHaveCount(1)
+        ->and(agentModules('111')['modulos'])->toHaveKey('catalogo');
+
+    $this->post(route('catalog.store'), productPayload(['codigo' => 'rem-az-m']))->assertSessionHasErrors('codigo');
+    $this->post(route('catalog.store'), productPayload(['codigo' => 'X', 'imagen' => UploadedFile::fake()->create('virus.exe', 10)]))->assertSessionHasErrors('imagen');
+});
+
+it('updates and deletes a product, with its files', function () {
+    turnOn($this->tenant, 'catalogo');
+    $this->actingAs($this->admin)->post(route('catalog.store'), productPayload(['imagen' => UploadedFile::fake()->image('a.png')]));
+    $id = products()[0]['id'];
+
+    $this->post(route('catalog.update', $id), productPayload(['precio' => '', 'stock' => '', 'activo' => '0', 'quitar_imagen' => '1', 'archivo' => UploadedFile::fake()->create('ficha.pdf', 20, 'application/pdf')]))
+        ->assertSessionHasNoErrors();
+
+    expect(products()[0])->toMatchArray(['precio' => null, 'stock' => null, 'activo' => false, 'imagen_url' => null])
+        ->and(products()[0]['archivo_url'])->toEndWith('.pdf')
+        ->and(Storage::disk('public')->allFiles())->toHaveCount(1);
+
+    $this->delete(route('catalog.destroy', $id))->assertSessionHasNoErrors();
+    expect(products())->toBe([])->and(Storage::disk('public')->allFiles())->toBe([]);
+});
+
+it('never shows or touches the products of another tenant', function () {
+    $other = Tenant::factory()->create();
+    turnOn($this->tenant, 'catalogo');
+    turnOn($other, 'catalogo');
+    $this->actingAs(tenantUser($other))->post(route('catalog.store'), productPayload(['nombre' => 'Ajeno']));
+    $foreign = products()[0]['id'];
+
+    $this->actingAs($this->admin)->get(route('catalog.index'))->assertInertia(fn ($page) => $page->where('products', []));
+    $this->post(route('catalog.update', $foreign), productPayload(['nombre' => 'Robado']))->assertNotFound();
+    $this->delete(route('catalog.destroy', $foreign))->assertNotFound();
+    $this->post(route('catalog.store'), productPayload())->assertSessionHasNoErrors();   // the same code, in its own tenant
+
+    expect(array_column(products(), 'nombre'))->toEqualCanonicalizing(['Ajeno', 'Remera básica']);
+});
+
+it('imports a spreadsheet: creates, updates by code and reports the rows it could not read', function () {
+    turnOn($this->tenant, 'catalogo');
+    $this->actingAs($this->admin)->post(route('catalog.store'), productPayload(['codigo' => 'VIEJO', 'nombre' => 'Fuera de la planilla']));
+    $this->post(route('catalog.store'), productPayload(['descripcion' => 'Se conserva']));
+
+    $file = "Código;Producto;Talle;Rubro;Precio;Stock\n"
+        ."REM-AZ-M;Remera básica;Azul M;Ropa;Gs. 90.000;8\n"
+        .";Gorra;;Accesorios;40000;\n"
+        ."CAM-1;Campera;;Ropa;1.234,50;3\n"
+        ."MAL-1;Sin precio válido;;Ropa;consultar;1\n"
+        .";;;;;5\n";
+
+    $this->post(route('catalog.import'), ['file' => csv($file), 'retire_missing' => '1'])
+        ->assertSessionHasNoErrors()
+        ->assertInertiaFlash('productImport.created', 2)->assertInertiaFlash('productImport.updated', 1)
+        ->assertInertiaFlash('productImport.retired', 1)->assertInertiaFlash('productImport.skipped', 2)
+        ->assertInertiaFlash('productImport.details.0.line', 5);
+
+    $rows = collect(products())->keyBy('codigo');
+    expect($rows['REM-AZ-M'])->toMatchArray(['precio' => '90000.00', 'stock' => 8, 'descripcion' => 'Se conserva'])
+        ->and($rows['GORRA'])->toMatchArray(['nombre' => 'Gorra', 'precio' => '40000.00', 'stock' => null, 'categoria' => 'Accesorios'])
+        ->and($rows['CAM-1']['precio'])->toBe('1234.50')
+        ->and($rows['VIEJO']['activo'])->toBeFalse()
+        ->and($rows)->toHaveCount(4);
+
+    $this->post(route('catalog.import'), ['file' => csv("precio,stock\n1,2\n")])->assertSessionHasErrors('file');
+});
+
+it('defines what the agent asks for, with a key that never changes', function () {
+    turnOn($this->tenant, 'calificacion');
+    $field = ['etiqueta' => 'Tipo de cliente', 'tipo' => 'opcion', 'opciones' => "Mayorista\nMinorista\n\nMayorista", 'obligatorio' => '1', 'ayuda' => '', 'orden' => '1', 'activo' => '1'];
+
+    $this->actingAs($this->admin)->post(route('lead-fields.store'), $field)->assertSessionHasNoErrors();
+    $this->post(route('lead-fields.store'), [...$field, 'opciones' => 'Solo una'])->assertSessionHasErrors('opciones');
+    $this->post(route('lead-fields.store'), [...$field, 'etiqueta' => '¿Tipo de cliente?', 'tipo' => 'texto'])->assertSessionHasNoErrors();
+    $this->put(route('lead-fields.update', 'tipo_de_cliente'), [...$field, 'etiqueta' => 'Clase de cliente', 'obligatorio' => '0'])->assertSessionHasNoErrors();
+    $this->put(route('lead-fields.update', 'no_existe'), $field)->assertNotFound();
+
+    $this->get(route('lead-fields.index'))->assertInertia(fn ($page) => $page->component('lead-fields/index')
+        ->where('fields.0.clave', 'tipo_de_cliente')->where('fields.0.etiqueta', 'Clase de cliente')->where('fields.0.opciones', ['Mayorista', 'Minorista'])
+        ->where('fields.0.obligatorio', false)->where('fields.1.clave', 'tipo_de_cliente_2'));
+    expect(agentModules('111')['modulos'])->toHaveKey('calificacion');
+
+    $this->delete(route('lead-fields.destroy', 'tipo_de_cliente_2'))->assertSessionHasNoErrors();
+    expect(DB::connection('pgsql_owner')->table('modulos.campos')->pluck('clave')->all())->toBe(['tipo_de_cliente']);
+});
+
+it('shows on the lead what the agent saved and the ad the contact came from', function () {
+    turnOn($this->tenant, 'calificacion');
+    $this->actingAs($this->admin)->post(route('lead-fields.store'), ['etiqueta' => 'Tipo de cliente', 'tipo' => 'opcion', 'opciones' => "Mayorista\nMinorista", 'obligatorio' => '1', 'orden' => '1', 'activo' => '1']);
+    n8nMessage('111', '595991837183', 'human', 'Hola');
+    $owner = DB::connection('pgsql_owner');
+    $owner->statement("SELECT modulos.recibir('111', '595991837183', 'w1', 'text', 'Hola', NULL, '{\"source_type\":\"ad\",\"headline\":\"Promo mayoristas\",\"source_url\":\"https://fb.me/x\"}')");
+    $owner->statement("SELECT modulos.accion('111', '595991837183', 'guardar_datos', '{\"tipo_de_cliente\":\"mayorista\"}')");
+
+    $this->get(route('leads.index'));
+    $lead = Lead::on(TenantContext::ADMIN_CONNECTION)->where('telefono', '595991837183')->firstOrFail();
+
+    $this->get(route('leads.show', $lead))->assertInertia(fn ($page) => $page
+        ->where('profile.fields', [['label' => 'Tipo de cliente', 'value' => 'Mayorista']])
+        ->where('profile.origin', ['type' => 'Anuncio', 'title' => 'Promo mayoristas', 'url' => 'https://fb.me/x']));
+});
+
+it('lets the superadmin load what the shared agent knows of a business', function () {
+    $agent = Agent::factory()->for($this->tenant)->withNumber('300')->create(['workflow_id' => ModuleStore::SHARED_WORKFLOW]);
+    $data = ['negocio' => 'Panadería Ana', 'info_negocio' => 'Abrimos de 7 a 20.', 'email_derivacion' => 'ana@ejemplo.com', 'whatsapp_derivacion' => '', 'instrucciones' => 'Tratar de usted.'];
+
+    $this->actingAs($this->admin)->get(route('admin.agents.business.edit', $agent))->assertForbidden();
+    $this->actingAs(superadmin())->put(route('admin.agents.business.update', $agent), $data)->assertSessionHasNoErrors();
+
+    expect(agentModules('300')['datos'])->toBe(['negocio' => 'Panadería Ana', 'info_negocio' => 'Abrimos de 7 a 20.', 'instrucciones' => 'Tratar de usted.', 'email_derivacion' => 'ana@ejemplo.com']);
+
+    $this->put(route('admin.agents.business.update', $agent), [...$data, 'instrucciones' => '', 'email_derivacion' => 'mal'])->assertSessionHasErrors('email_derivacion');
+    $this->put(route('admin.agents.business.update', $agent), [...$data, 'instrucciones' => ''])->assertSessionHasNoErrors();
+    $this->get(route('admin.agents.business.edit', $agent))->assertInertia(fn ($page) => $page->where('shared', true)->where('data.negocio', 'Panadería Ana')->missing('data.instrucciones'));
+
+    // An agent with its own workflow only takes the instructions.
+    $this->put(route('admin.agents.business.update', $this->agent), ['negocio' => 'No se guarda', 'instrucciones' => 'Solo esto.'])->assertSessionHasNoErrors();
+    expect(agentModules('111')['datos'])->toBe(['instrucciones' => 'Solo esto.']);
+});

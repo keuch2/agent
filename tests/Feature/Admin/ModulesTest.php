@@ -9,19 +9,23 @@ use Illuminate\Support\Facades\DB;
 
 beforeEach(fn () => DB::connection('pgsql_owner')->statement('TRUNCATE modulos.empresas CASCADE'));
 
-/** @return array<string, mixed> */
+/**
+ * The form as the screen sends it: every module off with its defaults, and
+ * "Mensajes seguidos" as asked.
+ *
+ * @return array<string, mixed>
+ */
 function modulesPayload(bool $active, int $wait = 8, int $max = 30): array
 {
-    return ['modules' => [
-        'mensajes_seguidos' => ['active' => $active ? '1' : '0', 'config' => ['segundos_espera' => $wait, 'segundos_maximo' => $max]],
-        'audios' => ['active' => '0', 'config' => ['minutos_maximo' => 5, 'mensaje_no_entendido' => 'No pude escuchar tu audio. ¿Me lo escribís, por favor?']],
-    ]];
-}
+    $modules = [];
 
-/** What the agent of a number gets from n8n's function. */
-function agentModules(string $phoneNumberId): mixed
-{
-    return json_decode(DB::connection('pgsql_owner')->scalar('SELECT modulos.consultar(?)', [$phoneNumberId]), true);
+    foreach (DB::connection('pgsql_owner')->table('modulos.catalogo_modulos')->where('disponible', true)->get() as $module) {
+        $modules[$module->clave] = ['active' => '0', 'config' => array_column(json_decode($module->campos, true), 'defecto', 'clave')];
+    }
+
+    $modules['mensajes_seguidos'] = ['active' => $active ? '1' : '0', 'config' => ['segundos_espera' => $wait, 'segundos_maximo' => $max]];
+
+    return ['modules' => $modules];
 }
 
 /** @return array<string, array{int, string|null}> */
@@ -159,10 +163,11 @@ it('warns when an active module lacks what it needs', function () {
     try {
         $payload = modulesPayload(false);
         $payload['modules']['prueba'] = ['active' => '1'];
+        $last = count($payload['modules']) - 1;
         $this->actingAs(superadmin())->put(route('admin.tenants.modules.update', $tenant), $payload)->assertSessionHasNoErrors();
 
         $this->get(route('admin.tenants.modules.edit', $tenant))
-            ->assertInertia(fn ($page) => $page->where('modules.2.active', true)->where('modules.2.missing', ['Mensajes seguidos']));
+            ->assertInertia(fn ($page) => $page->where("modules.{$last}.active", true)->where("modules.{$last}.missing", ['Mensajes seguidos']));
     } finally {
         DB::connection('pgsql_owner')->table('modulos.modulos_activos')->where('modulo', 'prueba')->delete();
         DB::connection('pgsql_owner')->table('modulos.catalogo_modulos')->where('clave', 'prueba')->delete();

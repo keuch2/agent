@@ -50,6 +50,14 @@ type Props = {
     canEdit: boolean;
     canEditContactPhone: boolean;
     messages: Message[];
+    profile: {
+        fields: { label: string; value: string }[];
+        origin: {
+            type: string;
+            title: string | null;
+            url: string | null;
+        } | null;
+    } | null;
     events: Event[];
 };
 
@@ -96,6 +104,7 @@ export default function LeadShow({
     canEdit,
     canEditContactPhone,
     messages,
+    profile,
     events,
 }: Props) {
     const title = lead.display_name ?? lead.phone;
@@ -361,6 +370,45 @@ export default function LeadShow({
                                 }
                             />
                         </dl>
+                        {profile && (
+                            <div className="mt-4 border-t pt-3">
+                                <h3 className="text-sm font-medium">
+                                    Datos que tomó el agente
+                                </h3>
+                                <dl className="divide-y">
+                                    {profile.fields.map((field) => (
+                                        <Fact
+                                            key={field.label}
+                                            label={field.label}
+                                            value={field.value}
+                                        />
+                                    ))}
+                                    {profile.origin && (
+                                        <Fact
+                                            label="Llegó desde"
+                                            value={
+                                                profile.origin.url ? (
+                                                    <a
+                                                        href={
+                                                            profile.origin.url
+                                                        }
+                                                        target="_blank"
+                                                        rel="noreferrer"
+                                                        className="underline underline-offset-2"
+                                                    >
+                                                        {profile.origin.type}
+                                                        {profile.origin.title &&
+                                                            `: ${profile.origin.title}`}
+                                                    </a>
+                                                ) : (
+                                                    `${profile.origin.type}${profile.origin.title ? `: ${profile.origin.title}` : ''}`
+                                                )
+                                            }
+                                        />
+                                    )}
+                                </dl>
+                            </div>
+                        )}
                         {canEdit && (
                             <Button
                                 variant="ghost"

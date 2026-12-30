@@ -19,6 +19,9 @@ use App\Domain\Leads\Enums\LeadStageKind;
 use App\Domain\Leads\Models\Lead;
 use App\Domain\Leads\Models\LeadStage;
 use App\Domain\Leads\Models\LeadTag;
+use App\Domain\Modules\ModuleStore;
+use App\Domain\Modules\ProfileFields;
+use App\Domain\Tenancy\Models\Tenant;
 use App\Domain\Tenancy\TenantContext;
 use App\Http\Requests\Portal\LeadBulkRequest;
 use App\Http\Requests\Portal\LeadRequest;
@@ -30,12 +33,14 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 use InvalidArgumentException;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
+use Throwable;
 
 /**
  * Leads: one card per contact of each agent, with the conversation history
@@ -182,12 +187,37 @@ class LeadController extends PortalController
             'canEdit' => $grant->allows(AgentAbility::ManageLeads),
             'canEditContactPhone' => $fullPhone,
             'messages' => $data->messages($pids, $lead->telefono),
+            'profile' => $this->profile($request, $pids, $lead->telefono),
             'events' => array_values(array_map(fn (array $a) => [
                 'type' => $a['tipo'],
                 'at' => $a['creado'],
                 'data' => $a['datos'],
             ], array_filter($actions, fn (array $a) => $a['tipo'] !== 'derivacion'))),
         ]);
+    }
+
+    /**
+     * What the agent saved of the contact (modules of n8n). Null for tenants
+     * without modules, when there is nothing, or if n8n cannot be read.
+     *
+     * @param  list<string>  $phoneNumberIds
+     * @return array<string, mixed>|null
+     */
+    private function profile(Request $request, array $phoneNumberIds, string $telefono): ?array
+    {
+        $tenant = $request->attributes->get('tenant');
+
+        if (! $tenant instanceof Tenant || app(ModuleStore::class)->enabled($tenant) === []) {
+            return null;
+        }
+
+        try {
+            return app(ProfileFields::class)->profile($tenant, $phoneNumberIds, $telefono);
+        } catch (Throwable $e) {
+            Log::warning('No se pudo leer la ficha del contacto en n8n', ['error' => $e->getMessage()]);
+
+            return null;
+        }
     }
 
     public function update(LeadRequest $request, Lead $lead, AuditLogger $audit): RedirectResponse

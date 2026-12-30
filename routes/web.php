@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Admin\AgentBusinessController;
 use App\Http\Controllers\Admin\AgentController;
 use App\Http\Controllers\Admin\MailSettingsController;
 use App\Http\Controllers\Admin\ModuleController;
@@ -10,6 +11,8 @@ use App\Http\Controllers\Portal\BroadcastController;
 use App\Http\Controllers\Portal\DashboardController;
 use App\Http\Controllers\Portal\LeadController;
 use App\Http\Controllers\Portal\LeadStageController;
+use App\Http\Controllers\Portal\ProductController;
+use App\Http\Controllers\Portal\ProfileFieldController;
 use App\Http\Controllers\Portal\TemplateController;
 use App\Http\Controllers\Tenant\UserController;
 use Illuminate\Support\Facades\Route;
@@ -56,6 +59,17 @@ Route::middleware(['auth', 'tenant'])->group(function () {
     Route::get('actions', [ActionController::class, 'index'])->name('actions.index');
     Route::get('actions/export', [ActionController::class, 'export'])->name('actions.export');
 
+    // Data the tenant loads for its modules (only while the module is on).
+    Route::get('catalog', [ProductController::class, 'index'])->name('catalog.index');
+    Route::post('catalog', [ProductController::class, 'store'])->name('catalog.store');
+    Route::post('catalog/import', [ProductController::class, 'import'])->name('catalog.import');
+    Route::post('catalog/{product}', [ProductController::class, 'update'])->whereNumber('product')->name('catalog.update');   // POST: carries files
+    Route::delete('catalog/{product}', [ProductController::class, 'destroy'])->whereNumber('product')->name('catalog.destroy');
+    Route::get('lead-fields', [ProfileFieldController::class, 'index'])->name('lead-fields.index');
+    Route::post('lead-fields', [ProfileFieldController::class, 'store'])->name('lead-fields.store');
+    Route::put('lead-fields/{field}', [ProfileFieldController::class, 'update'])->where('field', '[a-z][a-z0-9_]*')->name('lead-fields.update');
+    Route::delete('lead-fields/{field}', [ProfileFieldController::class, 'destroy'])->where('field', '[a-z][a-z0-9_]*')->name('lead-fields.destroy');
+
     Route::resource('users', UserController::class)->only(['index', 'store', 'update', 'destroy']);
     Route::put('users/{user}/agents', [UserController::class, 'agents'])->name('users.agents');
 });
@@ -66,6 +80,8 @@ Route::middleware(['auth', 'superadmin'])->prefix('admin')->name('admin.')->grou
     Route::get('tenants/{tenant}/modules', [ModuleController::class, 'edit'])->name('tenants.modules.edit');
     Route::put('tenants/{tenant}/modules', [ModuleController::class, 'update'])->name('tenants.modules.update');
     Route::resource('agents', AgentController::class)->except(['show', 'destroy']);
+    Route::get('agents/{agent}/business', [AgentBusinessController::class, 'edit'])->name('agents.business.edit');
+    Route::put('agents/{agent}/business', [AgentBusinessController::class, 'update'])->name('agents.business.update');
 
     Route::post('tenants/{tenant}/support', [SupportModeController::class, 'store'])->name('support.store');
     Route::delete('support', [SupportModeController::class, 'destroy'])->name('support.destroy');

@@ -147,3 +147,9 @@ function creditQuotaRows(): array
         ->mapWithKeys(fn ($r) => [$r->phone_number_id => ['cupo' => $r->cupo, 'creditos_mes' => (int) $r->creditos_mes, 'zona' => $r->zona]])
         ->all();
 }
+
+/** What the n8n agent of a number gets from the modules of its tenant. */
+function agentModules(string $phoneNumberId): mixed
+{
+    return json_decode(DB::connection('pgsql_owner')->scalar('SELECT modulos.consultar(?)', [$phoneNumberId]), true);
+}

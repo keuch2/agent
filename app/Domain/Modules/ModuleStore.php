@@ -8,6 +8,7 @@ use App\Domain\Tenancy\Models\Tenant;
 use App\Domain\Tenancy\TenantContext;
 use Closure;
 use Illuminate\Database\Connection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -70,10 +71,86 @@ final class ModuleStore
     }
 
     /**
+     * Modules the superadmin turned on for the tenant, working or not: the
+     * tenant needs their screens to load what they are missing. Empty when
+     * n8n cannot be reached. Cached briefly: it is asked on every page.
+     *
+     * @return list<string>
+     */
+    public function enabled(Tenant $tenant): array
+    {
+        try {
+            return Cache::remember(self::enabledKey($tenant), 30, fn (): array => $this->for(
+                $tenant,
+                fn (Connection $db): array => array_values($db->table('modulos.modulos_activos')->where('activo', true)->pluck('modulo')->all()),
+            ));
+        } catch (Throwable $e) {
+            Log::warning('No se pudieron leer los módulos activos de n8n', ['tenant' => $tenant->id, 'error' => $e->getMessage()]);
+
+            return [];
+        }
+    }
+
+    public function isEnabled(Tenant $tenant, string $module): bool
+    {
+        return in_array($module, $this->enabled($tenant), true);
+    }
+
+    /**
+     * Runs the callback on the modules connection, limited to the tenant.
+     *
+     * @template T
+     *
+     * @param  Closure(Connection): T  $callback
+     * @return T
+     */
+    public function scoped(Tenant $tenant, Closure $callback): mixed
+    {
+        return $this->for($tenant, $callback);
+    }
+
+    /**
+     * Business data of the agent's numbers (`modulos.numeros.datos`): what the
+     * shared agent knows of the business, and the tenant's own instructions.
+     *
+     * @param  list<string>  $phoneNumberIds
+     * @return array<string, mixed>
+     */
+    public function businessData(Tenant $tenant, array $phoneNumberIds): array
+    {
+        return $this->for($tenant, function (Connection $db) use ($phoneNumberIds): array {
+            $data = $db->table('modulos.numeros')->whereIn('phone_number_id', $phoneNumberIds)->orderBy('phone_number_id')->value('datos');
+
+            return $data === null ? [] : (array) json_decode($data, true);
+        });
+    }
+
+    /**
+     * Merges the values into the data of every number of the agent. A value
+     * of null removes the key.
+     *
+     * @param  list<string>  $phoneNumberIds
+     * @param  array<string, string|null>  $values
+     */
+    public function saveBusinessData(Tenant $tenant, array $phoneNumberIds, array $values): void
+    {
+        $this->for($tenant, function (Connection $db) use ($tenant, $phoneNumberIds, $values): void {
+            $this->copyTenant($db, $tenant);
+            $remove = array_keys(array_filter($values, fn (?string $v): bool => $v === null));
+            $db->update(
+                'UPDATE modulos.numeros SET datos = (datos || CAST(? AS jsonb)) - CAST(? AS text[]), actualizado = now() WHERE phone_number_id = ANY(CAST(? AS text[]))',
+                [json_encode((object) array_filter($values, fn (?string $v): bool => $v !== null)), '{'.implode(',', $remove).'}', '{'.implode(',', $phoneNumberIds).'}'],
+            );
+        });
+    }
+
+    /**
      * @param  array<string, array{active: bool, config: array<string, mixed>}>  $modules
      */
     public function save(Tenant $tenant, array $modules): void
     {
+        Cache::forget(self::enabledKey($tenant));
+
         $this->for($tenant, function (Connection $db) use ($tenant, $modules): void {
             $this->copyTenant($db, $tenant);
 
@@ -141,6 +218,11 @@ final class ModuleStore
             ['phone_number_id'],
             ['empresa_id', 'workflow_id', 'actualizado'],
         );
+    }
+
+    private static function enabledKey(Tenant $tenant): string
+    {
+        return "modulos:activos:{$tenant->id}";
     }
 
     private function usesSharedAgent(Tenant $tenant): bool

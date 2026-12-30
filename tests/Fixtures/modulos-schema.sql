@@ -56,9 +56,74 @@ INSERT INTO modulos.catalogo_modulos (clave, nombre, descripcion, orden, requier
    {"clave":"segundos_maximo","etiqueta":"Espera máxima si la persona sigue escribiendo","tipo":"entero","defecto":30,"min":5,"max":60}]', true),
 ('audios', 'Audios', 'Transcribe los audios que manda la persona y los atiende como texto. Si un audio no se puede escuchar, le pide que escriba.', 20, '[]',
  '[{"clave":"minutos_maximo","etiqueta":"Duración máxima de un audio, en minutos","tipo":"entero","defecto":5,"min":1,"max":30},
-   {"clave":"mensaje_no_entendido","etiqueta":"Mensaje cuando no se puede escuchar el audio","tipo":"texto","defecto":"No pude escuchar tu audio. ¿Me lo escribís, por favor?","max":300}]', true)
+   {"clave":"mensaje_no_entendido","etiqueta":"Mensaje cuando no se puede escuchar el audio","tipo":"texto","defecto":"No pude escuchar tu audio. ¿Me lo escribís, por favor?","max":300}]', true),
+('catalogo', 'Catálogo', 'El agente consulta los productos, variantes, precios y stock que carga la empresa, y manda sus fotos o archivos. No informa nada que no esté cargado.', 30,
+ '[["dato:productos_cargados"]]', '[]', true),
+('calificacion', 'Calificación', 'El agente pide y guarda los datos que la empresa define para cada persona (nombre, tipo de cliente, zona…) y anota si llegó por un anuncio.', 40,
+ '[["dato:datos_a_pedir"]]', '[]', true)
 ON CONFLICT (clave) DO UPDATE SET nombre = EXCLUDED.nombre, descripcion = EXCLUDED.descripcion, orden = EXCLUDED.orden,
     requiere = EXCLUDED.requiere, campos = EXCLUDED.campos, disponible = EXCLUDED.disponible;
+
+-- Catalogo de la empresa. Una fila por articulo que se puede vender: las filas
+-- con el mismo "nombre" son variantes de un producto (talle, color, tamaño).
+CREATE TABLE IF NOT EXISTS modulos.productos (
+    id          bigserial     PRIMARY KEY,
+    empresa_id  bigint        NOT NULL REFERENCES modulos.empresas (id),
+    codigo      text          NOT NULL,
+    nombre      text          NOT NULL,
+    variante    text          NOT NULL DEFAULT '',
+    descripcion text          NOT NULL DEFAULT '',
+    categoria   text          NOT NULL DEFAULT '',
+    precio      numeric(14,2),                       -- NULL = sin precio cargado: el agente no lo informa
+    stock       integer,                             -- NULL = no se lleva stock
+    imagen_url  text,
+    archivo_url text,
+    activo      boolean       NOT NULL DEFAULT true,
+    actualizado timestamptz   NOT NULL DEFAULT now(),
+    UNIQUE (empresa_id, codigo)
+);
+
+-- Datos que la empresa quiere de cada persona (calificacion).
+CREATE TABLE IF NOT EXISTS modulos.campos (
+    empresa_id  bigint  NOT NULL REFERENCES modulos.empresas (id),
+    clave       text    NOT NULL CHECK (clave ~ '^[a-z][a-z0-9_]{0,39}$'),
+    etiqueta    text    NOT NULL,
+    tipo        text    NOT NULL DEFAULT 'texto' CHECK (tipo IN ('texto', 'numero', 'opcion', 'si_no')),
+    opciones    jsonb   NOT NULL DEFAULT '[]',       -- valores validos si tipo = opcion
+    obligatorio boolean NOT NULL DEFAULT false,
+    ayuda       text    NOT NULL DEFAULT '',         -- indicacion para el agente
+    orden       integer NOT NULL DEFAULT 0,
+    activo      boolean NOT NULL DEFAULT true,
+    PRIMARY KEY (empresa_id, clave)
+);
+
+-- Lo que se sabe de cada persona: sus datos y por donde llego.
+CREATE TABLE IF NOT EXISTS modulos.fichas (
+    phone_number_id text        NOT NULL,
+    telefono        text        NOT NULL,
+    empresa_id      bigint      NOT NULL REFERENCES modulos.empresas (id),
+    datos           jsonb       NOT NULL DEFAULT '{}',   -- {clave de modulos.campos: valor}
+    origen          jsonb,                               -- anuncio o publicacion del primer mensaje (Meta "referral")
+    calificado      timestamptz,                         -- cuando quedaron completos los datos obligatorios
+    creado          timestamptz NOT NULL DEFAULT now(),
+    actualizado     timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (phone_number_id, telefono)
+);
+CREATE INDEX IF NOT EXISTS fichas_empresa_idx ON modulos.fichas (empresa_id);
+
+-- Fotos y archivos que el agente pidio mandar: salen despues de su respuesta.
+CREATE TABLE IF NOT EXISTS modulos.adjuntos (
+    id              bigserial   PRIMARY KEY,
+    phone_number_id text        NOT NULL,
+    telefono        text        NOT NULL,
+    empresa_id      bigint      NOT NULL REFERENCES modulos.empresas (id),
+    tipo            text        NOT NULL CHECK (tipo IN ('image', 'document')),
+    url             text        NOT NULL,
+    titulo          text        NOT NULL DEFAULT '',
+    creado          timestamptz NOT NULL DEFAULT now(),
+    enviado         timestamptz
+);
+CREATE INDEX IF NOT EXISTS adjuntos_pendientes_idx ON modulos.adjuntos (phone_number_id, telefono) WHERE enviado IS NULL;
 
 CREATE TABLE IF NOT EXISTS modulos.modulos_activos (
     empresa_id  bigint      NOT NULL REFERENCES modulos.empresas (id),
@@ -108,7 +173,12 @@ CREATE TABLE IF NOT EXISTS modulos.turnos (
 -- ---------------------------------------------------------------- funciones
 
 CREATE OR REPLACE FUNCTION modulos.dato_cumplido(p_empresa bigint, p_dato text) RETURNS boolean
-LANGUAGE sql STABLE AS $$ SELECT false $$;  -- cada parte agrega los suyos
+LANGUAGE sql STABLE AS $$
+    SELECT CASE p_dato
+        WHEN 'productos_cargados' THEN EXISTS (SELECT 1 FROM modulos.productos WHERE empresa_id = p_empresa AND activo)
+        WHEN 'datos_a_pedir' THEN EXISTS (SELECT 1 FROM modulos.campos WHERE empresa_id = p_empresa AND activo)
+        ELSE false END
+$$;
 
 -- Modulos que de verdad funcionan: activos, terminados y con sus requisitos.
 CREATE OR REPLACE FUNCTION modulos.efectivos(p_empresa bigint) RETURNS TABLE (modulo text, config jsonb)
@@ -153,10 +223,22 @@ LANGUAGE sql STABLE AS $$
 $$;
 
 -- Anota un mensaje. false = ya estaba (Meta repitio el aviso): no hacer nada.
+-- p_referido: el "referral" de Meta, si el mensaje llego desde un anuncio o una
+-- publicacion. Se guarda el primero de cada persona.
 DROP FUNCTION IF EXISTS modulos.recibir(text, text, text, text, text);
-CREATE OR REPLACE FUNCTION modulos.recibir(p_numero text, p_telefono text, p_wamid text, p_tipo text, p_texto text, p_medio text DEFAULT NULL) RETURNS boolean
+DROP FUNCTION IF EXISTS modulos.recibir(text, text, text, text, text, text);
+CREATE OR REPLACE FUNCTION modulos.recibir(p_numero text, p_telefono text, p_wamid text, p_tipo text, p_texto text,
+                                           p_medio text DEFAULT NULL, p_referido text DEFAULT NULL) RETURNS boolean
 LANGUAGE sql AS $$
-    WITH nuevo AS (
+    WITH origen AS (
+        INSERT INTO modulos.fichas (phone_number_id, telefono, empresa_id, origen)
+        SELECT n.phone_number_id, p_telefono, n.empresa_id, jsonb_strip_nulls(jsonb_build_object(
+                   'tipo', CASE r->>'source_type' WHEN 'ad' THEN 'anuncio' WHEN 'post' THEN 'publicacion' ELSE coalesce(r->>'source_type', 'otro') END,
+                   'titulo', left(r->>'headline', 200), 'texto', left(r->>'body', 300), 'url', r->>'source_url', 'id', r->>'source_id', 'clic', r->>'ctwa_clid'))
+        FROM modulos.numeros n, (SELECT nullif(p_referido, '')::jsonb AS r) x
+        WHERE n.phone_number_id = p_numero AND x.r IS NOT NULL AND jsonb_typeof(x.r) = 'object'
+        ON CONFLICT (phone_number_id, telefono) DO UPDATE SET origen = EXCLUDED.origen, actualizado = now() WHERE modulos.fichas.origen IS NULL),
+    nuevo AS (
         INSERT INTO modulos.mensajes (phone_number_id, wamid, empresa_id, telefono, tipo, texto, medio)
         SELECT n.phone_number_id, p_wamid, n.empresa_id, p_telefono, p_tipo, coalesce(p_texto, ''), nullif(p_medio, '')
         FROM modulos.numeros n WHERE n.phone_number_id = p_numero
@@ -265,20 +347,269 @@ LANGUAGE sql AS $$
     FROM r JOIN modulos.mensajes m ON m.id = r.id AND m.phone_number_id = p_numero AND m.tipo = 'audio'
 $$;
 
+-- ------------------------------------------------------- acciones del agente
+-- El agente de una empresa con catalogo o calificacion tiene una herramienta,
+-- "Acciones", que llama a modulos.accion(). El numero y el telefono los pone
+-- n8n, nunca el modelo: una accion solo ve los datos de la empresa del numero.
+
+CREATE OR REPLACE FUNCTION modulos.norm(p text) RETURNS text
+LANGUAGE sql IMMUTABLE AS $$ SELECT translate(lower(coalesce(p, '')), 'áéíóúüñàèìòùâêîôûãõç', 'aeiouunaeiouaeiouaoc') $$;
+
+CREATE OR REPLACE FUNCTION modulos.precio(p numeric, p_moneda text) RETURNS text
+LANGUAGE sql IMMUTABLE AS $$
+    SELECT CASE WHEN p IS NULL THEN NULL
+                WHEN p_moneda = 'PYG' THEN 'Gs. ' || replace(to_char(round(p), 'FM999,999,999,990'), ',', '.')
+                ELSE p_moneda || ' ' || translate(to_char(p, 'FM999,999,999,990.00'), ',.', '.,') END
+$$;
+
+-- Productos que coinciden con lo pedido, como texto para el agente. Si nada
+-- coincide con todas las palabras, devuelve lo mas parecido y lo dice.
+CREATE OR REPLACE FUNCTION modulos.consultar_catalogo(p_empresa bigint, p_busqueda text, p_categoria text DEFAULT '', p_limite integer DEFAULT 8) RETURNS text
+LANGUAGE plpgsql STABLE AS $$
+DECLARE
+    v_moneda text;
+    v_palabras text[];
+    v_texto text;
+    v_grupos integer;
+    v_mejor integer;
+    v_categorias text;
+BEGIN
+    SELECT moneda INTO v_moneda FROM modulos.empresas WHERE id = p_empresa;
+    SELECT coalesce(array_agg(DISTINCT regexp_replace(w, '(es|s)$', '')), '{}') INTO v_palabras
+    FROM regexp_split_to_table(modulos.norm(p_busqueda), '[^a-z0-9]+') w
+    WHERE length(w) >= 2 AND w NOT IN ('de', 'del', 'la', 'las', 'el', 'los', 'un', 'una', 'unos', 'unas', 'para', 'con', 'en', 'que', 'hay', 'tienen', 'tenes',
+                                       'precio', 'precios', 'cuanto', 'cuesta', 'sale', 'stock', 'producto', 'productos', 'quiero', 'busco', 'por', 'al');
+    SELECT string_agg(c, ', ' ORDER BY c) INTO v_categorias
+    FROM (SELECT categoria || ' (' || count(*) || ')' AS c FROM modulos.productos WHERE empresa_id = p_empresa AND activo AND categoria <> '' GROUP BY categoria) x;
+
+    WITH p AS (
+        SELECT pr.*, (SELECT count(*) FROM unnest(v_palabras) w
+                      WHERE modulos.norm(concat_ws(' ', pr.nombre, pr.variante, pr.categoria, pr.codigo, pr.descripcion)) LIKE '%' || w || '%') AS aciertos,
+               (SELECT count(*) FROM unnest(v_palabras) w WHERE modulos.norm(pr.nombre) LIKE '%' || w || '%') AS en_nombre
+        FROM modulos.productos pr
+        WHERE pr.empresa_id = p_empresa AND pr.activo AND (coalesce(p_categoria, '') = '' OR modulos.norm(pr.categoria) = modulos.norm(p_categoria))),
+    mejores AS (
+        SELECT * FROM p WHERE cardinality(v_palabras) = 0 OR (aciertos > 0 AND aciertos = (SELECT max(aciertos) FROM p))),
+    grupos AS (
+        SELECT nombre, max(categoria) AS categoria, max(descripcion) AS descripcion, max(en_nombre) AS en_nombre, max(aciertos) AS aciertos,
+               string_agg(concat('  - código ', codigo, CASE WHEN variante <> '' THEN ' · ' || variante END,
+                                 ' · ' || coalesce(modulos.precio(precio, v_moneda), 'sin precio cargado'),
+                                 CASE WHEN stock IS NULL THEN '' WHEN stock <= 0 THEN ' · sin stock' ELSE ' · stock ' || stock END,
+                                 CASE WHEN imagen_url IS NOT NULL OR archivo_url IS NOT NULL THEN ' · tiene foto' END), E'\n' ORDER BY variante, codigo) AS items
+        FROM (SELECT *, row_number() OVER (PARTITION BY nombre ORDER BY variante, codigo) AS n FROM mejores) m WHERE n <= 30
+        GROUP BY nombre),
+    elegidos AS (SELECT * FROM grupos ORDER BY en_nombre DESC, nombre LIMIT p_limite)
+    SELECT string_agg(concat(nombre, CASE WHEN categoria <> '' THEN ' (' || categoria || ')' END, CASE WHEN descripcion <> '' THEN ': ' || descripcion END, E'\n', items),
+                      E'\n' ORDER BY en_nombre DESC, nombre), (SELECT count(*) FROM grupos), max(aciertos)
+    INTO v_texto, v_grupos, v_mejor FROM elegidos;
+
+    IF v_texto IS NULL THEN
+        RETURN concat('No hay ningún producto cargado que coincida con "', left(p_busqueda, 80), '"', CASE WHEN coalesce(p_categoria, '') <> '' THEN ' en la categoría "' || p_categoria || '"' END,
+                      '. No lo inventes: decile a la persona que no lo tenés en el catálogo y ofrecé derivar su consulta.',
+                      E'\nCategorías cargadas: ' || v_categorias);
+    END IF;
+    RETURN concat(
+        CASE WHEN cardinality(v_palabras) = 0 AND v_categorias IS NOT NULL THEN 'Categorías: ' || v_categorias || E'\n' END,
+        CASE WHEN cardinality(v_palabras) > 0 AND v_mejor < cardinality(v_palabras)
+             THEN E'Ningún producto coincide con todo lo pedido. Esto es lo más parecido que hay cargado; lo que no figura acá, no lo hay:\n' END,
+        v_texto,
+        CASE WHEN v_grupos > p_limite THEN E'\nHay ' || v_grupos - p_limite || ' productos más: hacé una búsqueda más precisa.' END,
+        E'\nInformá solo estos datos, tal como figuran.');
+END $$;
+
+-- Deja en cola la foto o el archivo de un producto: se manda despues de la respuesta.
+CREATE OR REPLACE FUNCTION modulos.enviar_foto(p_empresa bigint, p_numero text, p_telefono text, p_codigo text) RETURNS text
+LANGUAGE plpgsql AS $$
+DECLARE v modulos.productos;
+BEGIN
+    SELECT * INTO v FROM modulos.productos
+    WHERE empresa_id = p_empresa AND activo AND modulos.norm(codigo) = modulos.norm(trim(p_codigo));
+    IF NOT FOUND THEN RETURN 'No hay un producto con ese código. Buscalo antes con consultar_catalogo.'; END IF;
+    IF v.imagen_url IS NULL AND v.archivo_url IS NULL THEN RETURN 'Ese producto no tiene foto ni archivo cargado: decíselo a la persona.'; END IF;
+    IF (SELECT count(*) FROM modulos.adjuntos WHERE phone_number_id = p_numero AND telefono = p_telefono AND enviado IS NULL) >= 3 THEN
+        RETURN 'Ya hay tres fotos por mandar en esta respuesta. Ofrecé mandar las demás después.';
+    END IF;
+    INSERT INTO modulos.adjuntos (phone_number_id, telefono, empresa_id, tipo, url, titulo)
+    SELECT p_numero, p_telefono, p_empresa, x.tipo, x.url, concat_ws(' ', v.nombre, nullif(v.variante, ''))
+    FROM (VALUES ('image', v.imagen_url), ('document', v.archivo_url)) x(tipo, url)
+    WHERE x.url IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM modulos.adjuntos a WHERE a.phone_number_id = p_numero AND a.telefono = p_telefono AND a.enviado IS NULL AND a.url = x.url);
+    RETURN concat('Listo: ', CASE WHEN v.imagen_url IS NOT NULL THEN 'la foto' ELSE 'el archivo' END, ' de ', v.nombre,
+                  ' se manda sola, después de tu respuesta. No escribas ningún enlace.');
+END $$;
+
+CREATE OR REPLACE FUNCTION modulos.tomar_adjuntos(p_numero text, p_telefono text) RETURNS TABLE (tipo text, url text, titulo text)
+LANGUAGE sql AS $$
+    UPDATE modulos.adjuntos a SET enviado = now()
+    WHERE a.id IN (SELECT id FROM modulos.adjuntos WHERE phone_number_id = p_numero AND telefono = p_telefono AND enviado IS NULL
+                     AND creado > now() - interval '10 minutes' ORDER BY id LIMIT 3)
+    RETURNING a.tipo, a.url, a.titulo
+$$;
+
+-- Guarda datos de la persona, validados contra modulos.campos. Devuelve que se
+-- guardo, que no y que falta, como texto para el agente.
+CREATE OR REPLACE FUNCTION modulos.guardar_datos(p_empresa bigint, p_numero text, p_telefono text, p_datos jsonb) RETURNS text
+LANGUAGE plpgsql AS $$
+DECLARE
+    c record;
+    v text;
+    v_ok jsonb := '{}';
+    v_mal text[] := '{}';
+    v_faltan text;
+    v_antes timestamptz;
+BEGIN
+    FOR c IN SELECT d.key AS clave, d.value AS valor, k.tipo, k.opciones, k.etiqueta, k.clave IS NOT NULL AS existe
+             FROM jsonb_each(p_datos) d LEFT JOIN modulos.campos k ON k.empresa_id = p_empresa AND k.activo AND k.clave = d.key LOOP
+        v := trim(c.valor #>> '{}');
+        IF NOT c.existe THEN
+            v_mal := v_mal || format('%s (no es un dato de la lista)', c.clave);
+        ELSIF coalesce(v, '') = '' THEN
+            v_mal := v_mal || format('%s (vacío)', c.clave);
+        ELSIF c.tipo = 'numero' THEN
+            v := replace(replace(v, '.', ''), ',', '.');
+            IF v ~ '^-?\d+(\.\d+)?$' THEN v_ok := v_ok || jsonb_build_object(c.clave, v::numeric);
+            ELSE v_mal := v_mal || format('%s (tiene que ser un número)', c.clave); END IF;
+        ELSIF c.tipo = 'si_no' THEN
+            IF modulos.norm(v) IN ('si', 'true', 'yes', '1') THEN v_ok := v_ok || jsonb_build_object(c.clave, true);
+            ELSIF modulos.norm(v) IN ('no', 'false', '0') THEN v_ok := v_ok || jsonb_build_object(c.clave, false);
+            ELSE v_mal := v_mal || format('%s (tiene que ser sí o no)', c.clave); END IF;
+        ELSIF c.tipo = 'opcion' THEN
+            SELECT o INTO v FROM jsonb_array_elements_text(c.opciones) o WHERE modulos.norm(o) = modulos.norm(v) LIMIT 1;
+            IF FOUND THEN v_ok := v_ok || jsonb_build_object(c.clave, v);
+            ELSE v_mal := v_mal || format('%s (tiene que ser una de: %s)', c.clave, (SELECT string_agg(o, ', ') FROM jsonb_array_elements_text(c.opciones) o)); END IF;
+        ELSE
+            v_ok := v_ok || jsonb_build_object(c.clave, left(v, 300));
+        END IF;
+    END LOOP;
+
+    SELECT calificado INTO v_antes FROM modulos.fichas WHERE phone_number_id = p_numero AND telefono = p_telefono;
+    IF v_ok <> '{}' THEN
+        INSERT INTO modulos.fichas (phone_number_id, telefono, empresa_id, datos) VALUES (p_numero, p_telefono, p_empresa, v_ok)
+        ON CONFLICT (phone_number_id, telefono) DO UPDATE SET datos = modulos.fichas.datos || EXCLUDED.datos, actualizado = now();
+    END IF;
+    SELECT string_agg(k.clave, ', ' ORDER BY k.orden, k.clave) INTO v_faltan
+    FROM modulos.campos k LEFT JOIN modulos.fichas f ON f.phone_number_id = p_numero AND f.telefono = p_telefono
+    WHERE k.empresa_id = p_empresa AND k.activo AND k.obligatorio AND NOT coalesce(f.datos ? k.clave, false);
+    IF v_faltan IS NULL AND v_antes IS NULL AND v_ok <> '{}' THEN
+        UPDATE modulos.fichas SET calificado = now() WHERE phone_number_id = p_numero AND telefono = p_telefono;
+        INSERT INTO public.eventos (workflow_id, phone_number_id, telefono, tipo, datos) VALUES ('', p_numero, p_telefono, 'calificado', '{}');
+    END IF;
+    RETURN concat_ws(' ',
+        CASE WHEN v_ok <> '{}' THEN 'Guardado: ' || (SELECT string_agg(k, ', ') FROM jsonb_object_keys(v_ok) k) || '.' END,
+        CASE WHEN cardinality(v_mal) > 0 THEN 'No se guardó: ' || array_to_string(v_mal, '; ') || '.' END,
+        CASE WHEN v_ok = '{}' AND cardinality(v_mal) = 0 THEN 'No mandaste ningún dato.' END,
+        CASE WHEN v_faltan IS NULL THEN 'Ya están todos los datos obligatorios.' ELSE 'Faltan los obligatorios: ' || v_faltan || '.' END);
+END $$;
+
+-- Lo que el agente tiene que saber para usar los modulos activos de la empresa:
+-- "prompt" se suma a sus instrucciones y "acciones" describe la herramienta.
+-- Sin acciones disponibles devuelve '{}' y atiende el agente sin herramienta.
+CREATE OR REPLACE FUNCTION modulos.contexto(p_numero text, p_telefono text) RETURNS jsonb
+LANGUAGE plpgsql STABLE AS $$
+DECLARE
+    v_empresa bigint;
+    v_activos text[];
+    v_prompt text := '';
+    v_acciones text := '';
+    v_ficha modulos.fichas;
+    v_n integer;
+    v_t text;
+    v_faltan text;
+BEGIN
+    SELECT empresa_id INTO v_empresa FROM modulos.numeros WHERE phone_number_id = p_numero;
+    SELECT coalesce(array_agg(modulo), '{}') INTO v_activos FROM modulos.efectivos(v_empresa);
+    SELECT * INTO v_ficha FROM modulos.fichas WHERE phone_number_id = p_numero AND telefono = p_telefono;
+
+    IF v_ficha.origen IS NOT NULL THEN
+        v_prompt := v_prompt || E'\n\nDE DÓNDE LLEGÓ\nLa persona escribió desde ' || CASE v_ficha.origen->>'tipo' WHEN 'anuncio' THEN 'un anuncio' WHEN 'publicacion' THEN 'una publicación' ELSE 'un enlace' END
+            || coalesce(': "' || concat_ws(' — ', v_ficha.origen->>'titulo', v_ficha.origen->>'texto') || '"', '') || '. Tenelo en cuenta para entender qué busca.';
+    END IF;
+
+    IF 'catalogo' = ANY (v_activos) THEN
+        SELECT count(DISTINCT nombre), string_agg(DISTINCT nullif(categoria, ''), ', ') INTO v_n, v_t FROM modulos.productos WHERE empresa_id = v_empresa AND activo;
+        v_prompt := v_prompt || E'\n\nCATÁLOGO\nEl negocio tiene ' || v_n || ' productos cargados' || coalesce(', en estas categorías: ' || v_t, '') || E'.\n'
+            || E'- Para hablar de productos, variantes, precios o stock usá siempre la acción consultar_catalogo, también si ya consultaste antes: los datos cambian.\n'
+            || E'- Informá solo lo que devuelve la acción, tal como figura. Nunca digas un producto, un precio, un stock, un descuento ni una variante que no esté ahí, ni los calcules por tu cuenta.\n'
+            || E'- Si la acción no encuentra lo que pide, decile que no lo tenés en el catálogo y ofrecé derivar su consulta a una persona.\n'
+            || E'- Si un producto "tiene foto" y la persona quiere verlo, usá la acción enviar_foto con su código. No menciones los códigos salvo que te los pidan.';
+        v_acciones := v_acciones || E'\n- consultar_catalogo: busca productos del negocio. datos: {"busqueda": "palabras del producto", "categoria": "opcional"}. Con busqueda vacía muestra las categorías.'
+            || E'\n- enviar_foto: manda la foto o el archivo de un producto después de tu respuesta. datos: {"codigo": "código del producto"}.';
+    END IF;
+
+    IF 'calificacion' = ANY (v_activos) THEN
+        SELECT string_agg(concat('- ', k.clave, ' (', k.etiqueta, '; ',
+                   CASE k.tipo WHEN 'numero' THEN 'número' WHEN 'si_no' THEN 'sí o no'
+                               WHEN 'opcion' THEN 'una de: ' || (SELECT string_agg(o, ', ') FROM jsonb_array_elements_text(k.opciones) o) ELSE 'texto' END,
+                   CASE WHEN k.obligatorio THEN '; obligatorio' END, ')', CASE WHEN k.ayuda <> '' THEN '. ' || k.ayuda END,
+                   CASE WHEN v_ficha.datos ? k.clave THEN ' → ya lo tenés: ' || (v_ficha.datos ->> k.clave) END), E'\n' ORDER BY k.orden, k.clave),
+               string_agg(k.clave, ', ' ORDER BY k.orden, k.clave) FILTER (WHERE k.obligatorio AND NOT coalesce(v_ficha.datos ? k.clave, false))
+        INTO v_t, v_faltan FROM modulos.campos k WHERE k.empresa_id = v_empresa AND k.activo;
+        v_prompt := v_prompt || E'\n\nDATOS DE LA PERSONA\nEl negocio quiere saber esto de cada persona:\n' || v_t || E'\n'
+            || E'- Apenas la persona diga uno de estos datos, aunque no se lo hayas pedido, guardalo con la acción guardar_datos.\n'
+            || E'- Pedí los que faltan de a uno, de forma natural y sin dejar de atender lo que consulta. No vuelvas a pedir uno que ya tenés.\n'
+            || CASE WHEN v_faltan IS NULL THEN '- Ya están todos los obligatorios.' ELSE '- Todavía faltan los obligatorios: ' || v_faltan || '.' END;
+        v_acciones := v_acciones || E'\n- guardar_datos: guarda datos de la persona. datos: {"clave": "valor", …}, con las claves de DATOS DE LA PERSONA. Podés mandar varios a la vez.';
+    END IF;
+
+    IF v_acciones = '' THEN RETURN '{}'; END IF;
+    RETURN jsonb_build_object(
+        'prompt', E'\n\nACCIONES\nTenés la herramienta "Acciones" para consultar y guardar datos del negocio. Usala antes de responder, las veces que haga falta. '
+                  || 'La persona no ve las acciones: no las nombres.' || v_prompt,
+        'acciones', 'Consulta y guarda datos del negocio. Recibe "accion" (el nombre) y "datos" (un objeto JSON). Acciones disponibles:' || v_acciones);
+END $$;
+
+-- La herramienta del agente. Siempre devuelve un texto: si algo falla, el
+-- agente sigue atendiendo sin ese dato.
+CREATE OR REPLACE FUNCTION modulos.accion(p_numero text, p_telefono text, p_accion text, p_datos text) RETURNS text
+LANGUAGE plpgsql AS $$
+DECLARE
+    v_empresa bigint;
+    v_modulo text;
+    d jsonb;
+    v_error text;
+BEGIN
+    SELECT empresa_id INTO v_empresa FROM modulos.numeros WHERE phone_number_id = p_numero;
+    v_modulo := CASE trim(p_accion) WHEN 'consultar_catalogo' THEN 'catalogo' WHEN 'enviar_foto' THEN 'catalogo' WHEN 'guardar_datos' THEN 'calificacion' END;
+    IF v_empresa IS NULL OR v_modulo IS NULL OR NOT EXISTS (SELECT 1 FROM modulos.efectivos(v_empresa) e WHERE e.modulo = v_modulo) THEN
+        RETURN format('La acción "%s" no existe. Usá solo las de la lista.', left(p_accion, 60));
+    END IF;
+    BEGIN
+        d := coalesce(nullif(trim(p_datos), ''), '{}')::jsonb;
+        IF jsonb_typeof(d) = 'string' THEN d := (d #>> '{}')::jsonb; END IF;   -- JSON dentro de un texto
+        IF jsonb_typeof(d) <> 'object' THEN RAISE EXCEPTION 'no es un objeto'; END IF;
+    EXCEPTION WHEN OTHERS THEN
+        RETURN '"datos" tiene que ser un objeto JSON, por ejemplo {"busqueda": "remera"}. Volvé a intentarlo.';
+    END;
+    BEGIN
+        RETURN CASE trim(p_accion)
+            WHEN 'consultar_catalogo' THEN modulos.consultar_catalogo(v_empresa, coalesce(d->>'busqueda', ''), coalesce(d->>'categoria', ''))
+            WHEN 'enviar_foto' THEN modulos.enviar_foto(v_empresa, p_numero, p_telefono, coalesce(d->>'codigo', ''))
+            WHEN 'guardar_datos' THEN modulos.guardar_datos(v_empresa, p_numero, p_telefono, d)
+        END;
+    EXCEPTION WHEN OTHERS THEN
+        v_error := SQLERRM;
+    END;
+    INSERT INTO public.eventos (workflow_id, phone_number_id, telefono, tipo, datos)
+    VALUES ('', p_numero, p_telefono, 'modulos_error', jsonb_build_object('accion', p_accion, 'error', left(v_error, 500)));
+    RETURN 'La acción falló y no se pudo obtener ese dato. No lo inventes: decile a la persona que no lo podés confirmar ahora y ofrecé derivar su consulta.';
+END $$;
+
 -- ----------------------------------------------------------------- permisos
 
 DO $$
 DECLARE t record;
 BEGIN
-    FOR t IN SELECT * FROM (VALUES ('empresas','id'), ('numeros','empresa_id'), ('modulos_activos','empresa_id'), ('mensajes','empresa_id')) v(tabla, col) LOOP
+    FOR t IN SELECT * FROM (VALUES ('empresas','id'), ('numeros','empresa_id'), ('modulos_activos','empresa_id'), ('mensajes','empresa_id'),
+                                   ('productos','empresa_id'), ('campos','empresa_id'), ('fichas','empresa_id'), ('adjuntos','empresa_id')) v(tabla, col) LOOP
         EXECUTE format('ALTER TABLE modulos.%I ENABLE ROW LEVEL SECURITY', t.tabla);
         EXECUTE format('DROP POLICY IF EXISTS por_empresa ON modulos.%I', t.tabla);
         EXECUTE format('CREATE POLICY por_empresa ON modulos.%I USING (%I = nullif(current_setting(''app.empresa_id'', true), '''')::bigint)', t.tabla, t.col);
     END LOOP;
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'portal_modulos') THEN
         GRANT USAGE ON SCHEMA modulos TO portal_modulos;
-        GRANT SELECT ON modulos.catalogo_modulos, modulos.mensajes TO portal_modulos;
-        GRANT SELECT, INSERT, UPDATE, DELETE ON modulos.empresas, modulos.numeros, modulos.modulos_activos TO portal_modulos;
+        GRANT SELECT ON modulos.catalogo_modulos, modulos.mensajes, modulos.fichas TO portal_modulos;
+        GRANT SELECT, INSERT, UPDATE, DELETE ON modulos.empresas, modulos.numeros, modulos.modulos_activos, modulos.productos, modulos.campos TO portal_modulos;
+        GRANT USAGE ON SEQUENCE modulos.productos_id_seq TO portal_modulos;
     END IF;
 END $$;
 REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA modulos FROM PUBLIC;

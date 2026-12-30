@@ -1,5 +1,5 @@
-import { Form, Head } from '@inertiajs/react';
-import { Plus, Trash2 } from 'lucide-react';
+import { Form, Head, Link } from '@inertiajs/react';
+import { Plus, Store, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import AgentController from '@/actions/App/Http/Controllers/Admin/AgentController';
 import Heading from '@/components/heading';
@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Separator } from '@/components/ui/separator';
 import { index } from '@/routes/admin/agents';
+import { edit as editBusiness } from '@/routes/admin/agents/business';
 import type { Option } from '@/types';
 
 type PhoneNumber = { phone_number_id: string; display_phone: string | null };
@@ -240,11 +241,20 @@ export default function AgentForm({ agent, tenants, statuses }: Props) {
                                 </div>
                             </div>
 
-                            <Button disabled={processing}>
-                                {editing
-                                    ? 'Guardar cambios'
-                                    : 'Registrar agente'}
-                            </Button>
+                            <div className="flex flex-wrap gap-2">
+                                <Button disabled={processing}>
+                                    {editing
+                                        ? 'Guardar cambios'
+                                        : 'Registrar agente'}
+                                </Button>
+                                {editing && (
+                                    <Button variant="outline" asChild>
+                                        <Link href={editBusiness(agent.id)}>
+                                            <Store /> Datos del negocio
+                                        </Link>
+                                    </Button>
+                                )}
+                            </div>
                         </>
                     )}
                 </Form>

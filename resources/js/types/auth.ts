@@ -17,6 +17,8 @@ export type Auth = {
     support: { id: number; name: string } | null;
     can: {
         manageUsers?: boolean;
+        manageCatalog?: boolean;
+        manageLeadFields?: boolean;
         viewStats?: boolean;
         viewConversations?: boolean;
         viewActions?: boolean;

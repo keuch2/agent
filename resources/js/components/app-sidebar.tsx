@@ -2,11 +2,13 @@ import { Link, usePage } from '@inertiajs/react';
 import {
     Bot,
     Building2,
+    ClipboardList,
     LayoutGrid,
     ListChecks,
     Mail,
     Megaphone,
     MessageSquareText,
+    Package,
     Send,
     Users,
     UsersRound,
@@ -33,6 +35,8 @@ import { index as templatesIndex } from '@/routes/broadcasts/templates';
 import { index as agentsIndex } from '@/routes/admin/agents';
 import { edit as mailSettings } from '@/routes/admin/settings/mail';
 import { index as tenantsIndex } from '@/routes/admin/tenants';
+import { index as catalogIndex } from '@/routes/catalog';
+import { index as leadFieldsIndex } from '@/routes/lead-fields';
 import { index as leadsIndex } from '@/routes/leads';
 import { index as usersIndex } from '@/routes/users';
 import type { Auth, NavItem } from '@/types';
@@ -72,6 +76,18 @@ function navigation(auth: Auth): {
             title: 'Acciones',
             href: actionsIndex(),
             icon: ListChecks,
+        });
+    }
+
+    if (auth.can.manageCatalog) {
+        items.push({ title: 'Catálogo', href: catalogIndex(), icon: Package });
+    }
+
+    if (auth.can.manageLeadFields) {
+        items.push({
+            title: 'Datos a pedir',
+            href: leadFieldsIndex(),
+            icon: ClipboardList,
         });
     }
 

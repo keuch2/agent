@@ -4,6 +4,9 @@ namespace App\Http\Middleware;
 
 use App\Domain\Agents\AgentAccess;
 use App\Domain\Agents\Enums\AgentAbility;
+use App\Domain\Modules\Catalog;
+use App\Domain\Modules\ModuleStore;
+use App\Domain\Modules\ProfileFields;
 use App\Domain\Tenancy\Models\Tenant;
 use App\Domain\Tenancy\Support\SupportMode;
 use App\Models\User;
@@ -49,7 +52,7 @@ class HandleInertiaRequests extends Middleware
                 + ['two_factor_enabled' => $user->hasConfirmedTwoFactor()],
             'tenant' => $tenant instanceof Tenant ? $tenant->only(['id', 'name']) : null,
             'support' => $user->is_superadmin ? app(SupportMode::class)->current($request) : null,
-            'can' => $tenant instanceof Tenant ? $this->portalAbilities($user) : [],
+            'can' => $tenant instanceof Tenant ? $this->portalAbilities($user, $tenant) : [],
         ];
     }
 
@@ -59,12 +62,16 @@ class HandleInertiaRequests extends Middleware
      *
      * @return array<string, bool>
      */
-    private function portalAbilities(User $user): array
+    private function portalAbilities(User $user, Tenant $tenant): array
     {
         $access = app(AgentAccess::class);
+        $admin = $user->can('viewAny', User::class);
+        $modules = $admin ? app(ModuleStore::class)->enabled($tenant) : [];
 
         return [
-            'manageUsers' => $user->can('viewAny', User::class),
+            'manageUsers' => $admin,
+            'manageCatalog' => in_array(Catalog::MODULE, $modules, true),
+            'manageLeadFields' => in_array(ProfileFields::MODULE, $modules, true),
             'viewStats' => $access->grantsWith($user, AgentAbility::ViewStats)->isNotEmpty(),
             'viewConversations' => $access->grantsWith($user, AgentAbility::ViewConversations)->isNotEmpty(),
             'manageBroadcasts' => $access->grantsWith($user, AgentAbility::ManageBroadcasts)->isNotEmpty(),
