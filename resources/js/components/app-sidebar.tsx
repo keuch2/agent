@@ -1,5 +1,6 @@
 import { Link, usePage } from '@inertiajs/react';
 import {
+    AlarmClock,
     Bot,
     Building2,
     ClipboardList,
@@ -10,6 +11,7 @@ import {
     Megaphone,
     MessageSquareText,
     Package,
+    Repeat,
     ShoppingCart,
     Tags,
     Send,
@@ -39,9 +41,11 @@ import { index as agentsIndex } from '@/routes/admin/agents';
 import { edit as mailSettings } from '@/routes/admin/settings/mail';
 import { index as tenantsIndex } from '@/routes/admin/tenants';
 import { index as catalogIndex } from '@/routes/catalog';
+import { index as followUpsIndex } from '@/routes/follow-ups';
 import { index as leadFieldsIndex } from '@/routes/lead-fields';
 import { index as leadsIndex } from '@/routes/leads';
 import { index as ordersIndex } from '@/routes/orders';
+import { index as repurchasesIndex } from '@/routes/repurchases';
 import { index as sellersIndex } from '@/routes/sellers';
 import { index as topicsIndex } from '@/routes/topics';
 import { index as usersIndex } from '@/routes/users';
@@ -110,6 +114,22 @@ function navigation(auth: Auth): {
             title: 'Vendedores',
             href: sellersIndex(),
             icon: Contact,
+        });
+    }
+
+    if (auth.can.manageFollowUps) {
+        items.push({
+            title: 'Seguimiento',
+            href: followUpsIndex(),
+            icon: AlarmClock,
+        });
+    }
+
+    if (auth.can.manageRepurchases) {
+        items.push({
+            title: 'Recompra',
+            href: repurchasesIndex(),
+            icon: Repeat,
         });
     }
 

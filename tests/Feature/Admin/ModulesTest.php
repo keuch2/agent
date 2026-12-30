@@ -158,7 +158,7 @@ it('lets several tenants use the shared agent, but no other workflow', function 
 it('warns when an active module lacks what it needs', function () {
     $tenant = Tenant::factory()->create();
     $catalog = DB::connection('pgsql_owner')->table('modulos.catalogo_modulos');
-    $catalog->insert(['clave' => 'prueba', 'nombre' => 'De prueba', 'descripcion' => '', 'orden' => 99, 'requiere' => '[["mensajes_seguidos"]]', 'disponible' => true]);
+    $catalog->insert(['clave' => 'prueba', 'nombre' => 'De prueba', 'descripcion' => '', 'orden' => 999, 'requiere' => '[["mensajes_seguidos"]]', 'disponible' => true]);
 
     try {
         $payload = modulesPayload(false);

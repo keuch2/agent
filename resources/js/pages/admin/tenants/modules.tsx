@@ -6,6 +6,7 @@ import Heading from '@/components/heading';
 import InputError from '@/components/input-error';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import { NativeSelect } from '@/components/native-select';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -25,7 +26,7 @@ type Module = {
         opcional?: boolean;
     }[];
     active: boolean;
-    config: Record<string, number | string>;
+    config: Record<string, number | string | boolean>;
     missing: string[] | null;
 };
 
@@ -90,27 +91,47 @@ function ModuleFields({
                         >
                             <Label htmlFor={id}>{field.etiqueta}</Label>
                             <div className="grid gap-2">
-                                {field.tipo === 'texto' ? (
+                                {field.tipo === 'si_no' ? (
+                                    <NativeSelect
+                                        id={id}
+                                        name={`${name}[config][${field.clave}]`}
+                                        defaultValue={
+                                            module.config[field.clave] === false
+                                                ? '0'
+                                                : '1'
+                                        }
+                                        options={[
+                                            { value: '1', label: 'Sí' },
+                                            { value: '0', label: 'No' },
+                                        ]}
+                                        className="max-w-32"
+                                    />
+                                ) : field.tipo === 'texto' ? (
                                     <Input
                                         id={id}
                                         name={`${name}[config][${field.clave}]`}
                                         maxLength={field.max}
                                         required={active && !field.opcional}
-                                        defaultValue={
-                                            module.config[field.clave]
-                                        }
+                                        defaultValue={String(
+                                            module.config[field.clave] ?? '',
+                                        )}
                                     />
                                 ) : (
                                     <Input
                                         id={id}
                                         name={`${name}[config][${field.clave}]`}
                                         type="number"
+                                        step={
+                                            field.tipo === 'numero'
+                                                ? 'any'
+                                                : undefined
+                                        }
                                         min={active ? field.min : undefined}
                                         max={active ? field.max : undefined}
                                         required={active}
-                                        defaultValue={
-                                            module.config[field.clave]
-                                        }
+                                        defaultValue={String(
+                                            module.config[field.clave] ?? '',
+                                        )}
                                     />
                                 )}
                                 <InputError

@@ -17,7 +17,7 @@ use Throwable;
 /**
  * Turns the optional modules of a tenant on and off (superadmin panel). The
  * form is built from the fields each module declares in the n8n database
- * (`tipo`: `entero` or `texto`).
+ * (`tipo`: `entero`, `numero`, `texto` or `si_no`).
  */
 class ModuleController extends Controller
 {
@@ -56,9 +56,11 @@ class ModuleController extends Controller
 
             foreach ($module['fields'] as $field) {
                 $name = "modules.{$module['key']}.config.{$field['clave']}";
-                $rules[$name] = $field['tipo'] === 'texto'
+                $rules[$name] = $field['tipo'] === 'si_no' ? ['required', 'boolean'] : ($field['tipo'] === 'numero'
+                    ? ['required', 'numeric', 'between:'.($field['min'] ?? 0).','.($field['max'] ?? 999999999)]
+                    : ($field['tipo'] === 'texto'
                     ? [($field['opcional'] ?? false) ? 'nullable' : 'required', 'string', 'max:'.($field['max'] ?? 1000)]
-                    : ['required', 'integer', 'between:'.($field['min'] ?? 0).','.($field['max'] ?? PHP_INT_MAX)];
+                    : ['required', 'integer', 'between:'.($field['min'] ?? 0).','.($field['max'] ?? PHP_INT_MAX)]));
                 $labels[$name] = mb_strtolower($field['etiqueta']);
             }
         }
@@ -70,7 +72,12 @@ class ModuleController extends Controller
             $config = $input[$module['key']]['config'] ?? [];
 
             foreach ($module['fields'] as $field) {
-                $config[$field['clave']] = $field['tipo'] === 'texto' ? trim((string) ($config[$field['clave']] ?? '')) : (int) $config[$field['clave']];
+                $config[$field['clave']] = match ($field['tipo']) {
+                    'texto' => trim((string) ($config[$field['clave']] ?? '')),
+                    'si_no' => (bool) $config[$field['clave']],
+                    'numero' => (float) $config[$field['clave']],
+                    default => (int) $config[$field['clave']],
+                };
             }
 
             $new[$module['key']] = ['active' => (bool) $input[$module['key']]['active'], 'config' => $config];

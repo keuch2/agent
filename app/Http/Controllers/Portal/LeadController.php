@@ -23,6 +23,7 @@ use App\Domain\Leads\Models\LeadSale;
 use App\Domain\Leads\Models\LeadStage;
 use App\Domain\Leads\Models\LeadStageChange;
 use App\Domain\Leads\Models\LeadTag;
+use App\Domain\Modules\FollowUps;
 use App\Domain\Modules\ModuleStore;
 use App\Domain\Modules\Orders;
 use App\Domain\Modules\ProfileFields;
@@ -279,6 +280,12 @@ class LeadController extends PortalController
         $note = trim("Venta por {$currency} ".number_format((float) $input['amount'], $currency === 'PYG' ? 0 : 2, ',', '.').'. '.($input['note'] ?? ''));
         if (! $move->handle($lead, $stage, $this->user($request), $note)) {
             $move->record($lead, $stage->name, $stage, $this->user($request), $note);
+        }
+
+        // For the repurchase reminders, which n8n sends.
+        $number = $lead->agent->phoneNumberIds()[0] ?? null;
+        if ($number !== null) {
+            app(FollowUps::class)->recordPurchase($tenant, $number, $lead->telefono, (float) $input['amount'], (string) ($input['note'] ?? ''));
         }
 
         $audit->record('lead.sold', $lead, new: ['amount' => $input['amount'], 'currency' => $currency]);

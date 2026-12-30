@@ -280,3 +280,48 @@ it('accepts an optional text setting left empty', function () {
     expect(json_decode(DB::connection('pgsql_owner')->table('modulos.modulos_activos')->where('modulo', 'reparto')->value('config'), true))
         ->toBe(['idioma' => 'es', 'plantilla' => '', 'conserva_dias' => 30]);
 });
+
+it('defines the follow-up steps and imports past purchases for the repurchase reminders', function () {
+    $owner = DB::connection('pgsql_owner');
+    turnOn($this->tenant, 'seguimiento', 'recompra', 'crm');
+    $step = ['orden' => '1', 'cantidad' => '2', 'unidad' => 'dias', 'mensaje' => '¿Seguís interesado?', 'plantilla' => 'seguimiento_1', 'idioma' => '', 'activo' => '1'];
+
+    $this->actingAs($this->admin)->post(route('follow-ups.store'), $step)->assertSessionHasNoErrors();
+    $this->post(route('follow-ups.store'), [...$step, 'orden' => '2', 'cantidad' => '30', 'unidad' => 'minutos', 'plantilla' => 'Con Mayúsculas'])->assertSessionHasErrors('plantilla');
+    $this->post(route('follow-ups.store'), [...$step, 'orden' => '2', 'cantidad' => '30', 'unidad' => 'minutos', 'plantilla' => ''])->assertSessionHasNoErrors();
+    $this->get(route('follow-ups.index'))->assertInertia(fn ($page) => $page->component('follow-ups/index')
+        ->where('steps.0.horas', 48)->where('steps.0.idioma', 'es')->where('steps.1.horas', 0.5)->where('steps.1.plantilla', ''));
+    expect(agentModules('111')['modulos'])->toHaveKey('seguimiento');
+
+    $old = now()->subDays(25)->format('d/m/Y');
+    $file = "Teléfono;Fecha;Monto;Detalle\n+595 991 837 183;{$old};210.000;Remeras\n595981000111;2026-01-10;;\n123;{$old};1;\n595981000222;mañana;1;\n";
+    $this->post(route('repurchases.import'), ['agent_id' => $this->agent->id, 'file' => csv($file)])
+        ->assertSessionHasNoErrors()->assertInertiaFlash('purchaseImport.created', 2)->assertInertiaFlash('purchaseImport.skipped', 2);
+    $this->post(route('repurchases.import'), ['agent_id' => $this->agent->id, 'file' => csv($file)])->assertInertiaFlash('purchaseImport.created', 0)->assertInertiaFlash('purchaseImport.existing', 2);
+
+    expect($owner->table('modulos.compras')->orderBy('telefono')->get()->map(fn ($c) => [$c->phone_number_id, $c->telefono, $c->monto, $c->detalle, $c->origen])->all())
+        ->toBe([['111', '595981000111', null, '', 'importado'], ['111', '595991837183', '210000.00', 'Remeras', 'importado']]);
+
+    // A sale marked on the lead is a purchase too, and resets the date.
+    n8nMessage('111', '595981000111', 'human', 'Hola');
+    $this->get(route('leads.index'));
+    $lead = Lead::on(TenantContext::ADMIN_CONNECTION)->where('telefono', '595981000111')->firstOrFail();
+    $this->post(route('leads.sale', $lead), ['amount' => '50000', 'note' => 'Gorras'])->assertSessionHasNoErrors();
+    expect($owner->table('modulos.compras')->where('origen', 'venta')->get(['telefono', 'monto', 'detalle'])->map(fn ($c) => (array) $c)->all())
+        ->toBe([['telefono' => '595981000111', 'monto' => '50000.00', 'detalle' => 'Gorras']]);
+
+    $this->get(route('repurchases.index'))->assertInertia(fn ($page) => $page->component('repurchases/index')
+        ->has('upcoming', 1)->where('upcoming.0.detail', 'Remeras')->where('upcoming.0.due', now($this->tenant->timezone)->subDays(25)->addDays(30)->toDateString()));
+});
+
+it('saves a yes or no setting of a module', function () {
+    $payload = ['modules' => []];
+    foreach (DB::connection('pgsql_owner')->table('modulos.catalogo_modulos')->where('disponible', true)->get() as $module) {
+        $payload['modules'][$module->clave] = ['active' => '0', 'config' => array_map(fn ($v) => is_bool($v) ? ($v ? '1' : '0') : $v, array_column(json_decode($module->campos, true), 'defecto', 'clave'))];
+    }
+    $payload['modules']['recompra'] = ['active' => '1', 'config' => ['dias' => '45', 'avisar_vendedor' => '0', 'plantilla_cliente' => '', 'idioma' => 'es']];
+
+    $this->actingAs(superadmin())->put(route('admin.tenants.modules.update', $this->tenant), $payload)->assertSessionHasNoErrors();
+
+    expect(agentModules('111')['modulos']['recompra'])->toMatchArray(['dias' => 45, 'avisar_vendedor' => false, 'plantilla_cliente' => '']);
+});

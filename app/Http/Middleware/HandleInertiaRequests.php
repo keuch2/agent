@@ -5,6 +5,7 @@ namespace App\Http\Middleware;
 use App\Domain\Agents\AgentAccess;
 use App\Domain\Agents\Enums\AgentAbility;
 use App\Domain\Modules\Catalog;
+use App\Domain\Modules\FollowUps;
 use App\Domain\Modules\ModuleStore;
 use App\Domain\Modules\Orders;
 use App\Domain\Modules\ProfileFields;
@@ -78,6 +79,8 @@ class HandleInertiaRequests extends Middleware
             'manageLeadFields' => in_array(ProfileFields::MODULE, $modules, true),
             'manageSellers' => in_array(Routing::MODULE, $modules, true),
             'manageTopics' => in_array(Routing::TOPICS_MODULE, $modules, true),
+            'manageFollowUps' => in_array(FollowUps::MODULE, $modules, true),
+            'manageRepurchases' => in_array(FollowUps::REPURCHASE_MODULE, $modules, true),
             'viewStats' => $access->grantsWith($user, AgentAbility::ViewStats)->isNotEmpty(),
             'viewConversations' => $conversations,
             'viewOrders' => $conversations && in_array(Orders::MODULE, $enabled, true),

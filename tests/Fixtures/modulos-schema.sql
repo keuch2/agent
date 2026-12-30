@@ -39,7 +39,7 @@ CREATE INDEX IF NOT EXISTS numeros_empresa_idx ON modulos.numeros (empresa_id);
 
 -- Modulos que existen. "requiere": lista de grupos; de cada grupo tiene que
 -- cumplirse al menos uno (otro modulo, o "dato:x"). "campos": lo que se puede
--- configurar, para que el portal arme el formulario ("tipo": entero o texto;
+-- configurar, para que el portal arme el formulario ("tipo": entero, texto o si_no;
 -- "opcional": un texto que puede quedar vacio).
 CREATE TABLE IF NOT EXISTS modulos.catalogo_modulos (
     clave       text    PRIMARY KEY,
@@ -74,6 +74,16 @@ INSERT INTO modulos.catalogo_modulos (clave, nombre, descripcion, orden, requier
    {"clave":"idioma","etiqueta":"Idioma de la plantilla","tipo":"texto","defecto":"es","max":10}]', true),
 ('temas', 'Derivación por tema', 'El agente clasifica cada derivación en un tema de la empresa (ventas, reclamos, soporte…). Cada tema puede tener su email, y las reglas de reparto pueden mandarlo a ciertos vendedores.', 70,
  '[["dato:temas_cargados"]]', '[]', true),
+('seguimiento', 'Seguimiento', 'Si la persona deja de responder, el agente le vuelve a escribir en los plazos y con los mensajes que define la empresa: texto libre dentro de las 24 horas y plantilla después. Reemplaza al seguimiento de minutos. Se corta si responde, compra o pide que no le escriban.', 90,
+ '[["dato:pasos_de_seguimiento"]]',
+ '[{"clave":"hora_desde","etiqueta":"Enviar desde esta hora","tipo":"entero","defecto":8,"min":0,"max":23},
+   {"clave":"hora_hasta","etiqueta":"Enviar hasta esta hora","tipo":"entero","defecto":20,"min":1,"max":24},
+   {"clave":"limite_diario","etiqueta":"Máximo de mensajes con plantilla por día, por número","tipo":"entero","defecto":250,"min":1,"max":100000}]', true),
+('recompra', 'Recompra', 'Cuando pasan los días configurados desde la última compra de una persona, avisa a su vendedor y, si hay una plantilla, también le escribe a la persona.', 100, '[]',
+ '[{"clave":"dias","etiqueta":"Días desde la última compra","tipo":"entero","defecto":30,"min":1,"max":3650},
+   {"clave":"avisar_vendedor","etiqueta":"Avisar al vendedor de la persona","tipo":"si_no","defecto":true},
+   {"clave":"plantilla_cliente","etiqueta":"Plantilla de WhatsApp para escribirle a la persona (vacío: no se le escribe)","tipo":"texto","defecto":"","max":80,"opcional":true},
+   {"clave":"idioma","etiqueta":"Idioma de la plantilla","tipo":"texto","defecto":"es","max":10}]', true),
 ('crm', 'CRM', 'En el portal: el lead cambia de etapa solo cuando el agente lo califica, le toma un pedido o lo deriva; queda el historial de etapas con fecha y autor, y el vendedor marca la venta con su monto.', 80, '[]', '[]', true)
 ON CONFLICT (clave) DO UPDATE SET nombre = EXCLUDED.nombre, descripcion = EXCLUDED.descripcion, orden = EXCLUDED.orden,
     requiere = EXCLUDED.requiere, campos = EXCLUDED.campos, disponible = EXCLUDED.disponible;
@@ -229,6 +239,94 @@ CREATE TABLE IF NOT EXISTS modulos.asignaciones (
 );
 CREATE INDEX IF NOT EXISTS asignaciones_vendedor_idx ON modulos.asignaciones (vendedor_id);
 
+-- Seguimiento: los pasos que define la empresa y por donde va cada conversacion.
+CREATE TABLE IF NOT EXISTS modulos.seguimiento_pasos (
+    id          bigserial    PRIMARY KEY,
+    empresa_id  bigint       NOT NULL REFERENCES modulos.empresas (id),
+    orden       integer      NOT NULL,
+    horas       numeric(10,4) NOT NULL CHECK (horas > 0),  -- desde la respuesta del agente (primer paso) o desde el paso anterior
+    mensaje     text         NOT NULL,                    -- lo que se manda dentro de las 24 horas, y lo que queda en la conversacion
+    plantilla   text         NOT NULL DEFAULT '',         -- plantilla de Meta para despues de las 24 horas; vacia = ahi se corta
+    idioma      text         NOT NULL DEFAULT 'es',
+    activo      boolean      NOT NULL DEFAULT true
+);
+CREATE INDEX IF NOT EXISTS seguimiento_pasos_empresa_idx ON modulos.seguimiento_pasos (empresa_id, orden);
+
+CREATE TABLE IF NOT EXISTS modulos.seguimientos (
+    phone_number_id text        NOT NULL,
+    telefono        text        NOT NULL,
+    empresa_id      bigint      NOT NULL REFERENCES modulos.empresas (id),
+    desde           timestamptz NOT NULL DEFAULT now(),   -- la respuesta del agente que quedo sin contestar
+    paso            integer     NOT NULL DEFAULT 0,       -- orden del ultimo paso enviado
+    ultimo          timestamptz,                          -- cuando se envio
+    estado          text        NOT NULL DEFAULT 'activo' CHECK (estado IN ('activo', 'terminado', 'detenido')),
+    motivo          text,
+    PRIMARY KEY (phone_number_id, telefono)
+);
+CREATE INDEX IF NOT EXISTS seguimientos_activos_idx ON modulos.seguimientos (empresa_id) WHERE estado = 'activo';
+
+-- Personas que pidieron que no les escriban: no reciben seguimientos ni avisos de recompra.
+CREATE TABLE IF NOT EXISTS modulos.bajas (
+    phone_number_id text        NOT NULL,
+    telefono        text        NOT NULL,
+    empresa_id      bigint      NOT NULL REFERENCES modulos.empresas (id),
+    motivo          text        NOT NULL DEFAULT '',
+    creado          timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (phone_number_id, telefono)
+);
+
+-- Compras de cada persona, para la recompra: las ventas que marca el vendedor
+-- en el portal y el historial que importa la empresa.
+CREATE TABLE IF NOT EXISTS modulos.compras (
+    id              bigserial   PRIMARY KEY,
+    empresa_id      bigint      NOT NULL REFERENCES modulos.empresas (id),
+    phone_number_id text        NOT NULL,
+    telefono        text        NOT NULL,
+    fecha           date        NOT NULL,
+    monto           numeric(14,2),
+    detalle         text        NOT NULL DEFAULT '',
+    origen          text        NOT NULL DEFAULT 'importado',  -- importado o venta
+    creado          timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (phone_number_id, telefono, fecha, origen, detalle)
+);
+CREATE INDEX IF NOT EXISTS compras_empresa_idx ON modulos.compras (empresa_id, fecha);
+
+-- Avisos de recompra ya hechos: uno por persona y por compra.
+CREATE TABLE IF NOT EXISTS modulos.recompras (
+    phone_number_id text        NOT NULL,
+    telefono        text        NOT NULL,
+    empresa_id      bigint      NOT NULL REFERENCES modulos.empresas (id),
+    compra          date        NOT NULL,
+    avisado         timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (phone_number_id, telefono, compra)
+);
+
+-- Mensajes que salen sin que la persona haya escrito (seguimientos, recompra).
+-- Los arma modulos.generar_envios() y los manda el workflow "Envíos programados".
+--   pendiente → tomado → enviado | fallido. Uno fallido no se reintenta: mejor uno menos que uno repetido.
+CREATE TABLE IF NOT EXISTS modulos.envios (
+    id              bigserial   PRIMARY KEY,
+    empresa_id      bigint      NOT NULL REFERENCES modulos.empresas (id),
+    phone_number_id text        NOT NULL,
+    telefono        text        NOT NULL,             -- la persona de la que trata
+    tipo            text        NOT NULL,             -- seguimiento, recompra_cliente, recompra_vendedor
+    canal           text        NOT NULL CHECK (canal IN ('whatsapp', 'email')),
+    destino         text        NOT NULL,             -- telefono o email al que va
+    modo            text        NOT NULL DEFAULT 'texto' CHECK (modo IN ('texto', 'plantilla')),
+    texto           text        NOT NULL DEFAULT '',
+    plantilla       text        NOT NULL DEFAULT '',
+    idioma          text        NOT NULL DEFAULT 'es',
+    parametros      jsonb       NOT NULL DEFAULT '[]', -- variables del cuerpo de la plantilla
+    asunto          text        NOT NULL DEFAULT '',
+    datos           jsonb       NOT NULL DEFAULT '{}',
+    estado          text        NOT NULL DEFAULT 'pendiente' CHECK (estado IN ('pendiente', 'tomado', 'enviado', 'fallido')),
+    creado          timestamptz NOT NULL DEFAULT now(),
+    enviado         timestamptz,
+    error           text
+);
+CREATE INDEX IF NOT EXISTS envios_pendientes_idx ON modulos.envios (id) WHERE estado IN ('pendiente', 'tomado');
+CREATE INDEX IF NOT EXISTS envios_dia_idx ON modulos.envios (phone_number_id, creado);
+
 CREATE TABLE IF NOT EXISTS modulos.modulos_activos (
     empresa_id  bigint      NOT NULL REFERENCES modulos.empresas (id),
     modulo      text        NOT NULL REFERENCES modulos.catalogo_modulos (clave),
@@ -285,6 +383,7 @@ LANGUAGE sql STABLE AS $$
         WHEN 'productos_cargados' THEN EXISTS (SELECT 1 FROM modulos.productos WHERE empresa_id = p_empresa AND activo)
         WHEN 'datos_a_pedir' THEN EXISTS (SELECT 1 FROM modulos.campos WHERE empresa_id = p_empresa AND activo)
         WHEN 'vendedores_cargados' THEN EXISTS (SELECT 1 FROM modulos.vendedores WHERE empresa_id = p_empresa AND activo)
+        WHEN 'pasos_de_seguimiento' THEN EXISTS (SELECT 1 FROM modulos.seguimiento_pasos WHERE empresa_id = p_empresa AND activo)
         WHEN 'temas_cargados' THEN EXISTS (SELECT 1 FROM modulos.temas WHERE empresa_id = p_empresa AND activo)
         ELSE false END
 $$;
@@ -333,6 +432,17 @@ LANGUAGE sql STABLE AS $$
 $$;
 
 -- Anota un mensaje. false = ya estaba (Meta repitio el aviso): no hacer nada.
+-- Texto en minusculas y sin acentos, para comparar.
+CREATE OR REPLACE FUNCTION modulos.norm(p text) RETURNS text
+LANGUAGE sql IMMUTABLE AS $$ SELECT translate(lower(coalesce(p, '')), 'áéíóúüñàèìòùâêîôûãõç', 'aeiouunaeiouaeiouaoc') $$;
+
+-- ¿El mensaje pide que no le escriban mas? Solo frases inequivocas.
+CREATE OR REPLACE FUNCTION modulos.pide_baja(p_texto text) RETURNS boolean
+LANGUAGE sql IMMUTABLE AS $$
+    SELECT trim(modulos.norm(p_texto), ' .!') IN ('baja', 'stop', 'darme de baja', 'dar de baja')
+        OR modulos.norm(p_texto) ~ '(no me (escriban|escribas|manden|mandes|envien|contacten|molesten) mas|dejen de (escribirme|mandarme|molestar)|no quiero (recibir mas|que me escriban)|quiero darme de baja|denme de baja)'
+$$;
+
 -- p_referido: el "referral" de Meta, si el mensaje llego desde un anuncio o una
 -- publicacion. Se guarda el primero de cada persona.
 DROP FUNCTION IF EXISTS modulos.recibir(text, text, text, text, text);
@@ -349,6 +459,14 @@ LANGUAGE sql AS $$
         FROM modulos.numeros n, (SELECT nullif(p_referido, '')::jsonb AS r) x
         WHERE n.phone_number_id = p_numero AND x.r IS NOT NULL AND jsonb_typeof(x.r) = 'object'
         ON CONFLICT (phone_number_id, telefono) DO UPDATE SET origen = EXCLUDED.origen, actualizado = now() WHERE modulos.fichas.origen IS NULL),
+    respondio AS (
+        UPDATE modulos.seguimientos SET estado = 'detenido', motivo = 'respondió'
+        WHERE phone_number_id = p_numero AND telefono = p_telefono AND estado = 'activo'),
+    baja AS (
+        INSERT INTO modulos.bajas (phone_number_id, telefono, empresa_id, motivo)
+        SELECT n.phone_number_id, p_telefono, n.empresa_id, left(p_texto, 200) FROM modulos.numeros n
+        WHERE n.phone_number_id = p_numero AND modulos.pide_baja(p_texto)
+        ON CONFLICT DO NOTHING),
     nuevo AS (
         INSERT INTO modulos.mensajes (phone_number_id, wamid, empresa_id, telefono, tipo, texto, medio, enviado)
         SELECT n.phone_number_id, p_wamid, n.empresa_id, p_telefono, p_tipo, coalesce(p_texto, ''), nullif(p_medio, ''),
@@ -408,10 +526,18 @@ CREATE OR REPLACE FUNCTION modulos.marcar_salida(p_turno uuid) RETURNS void
 LANGUAGE sql AS $$ UPDATE modulos.turnos SET con_salida = true WHERE turno = p_turno $$;
 
 CREATE OR REPLACE FUNCTION modulos.cerrar_turno(p_turno uuid, p_estado text DEFAULT 'atendido') RETURNS void
-LANGUAGE sql AS $$
+LANGUAGE plpgsql AS $$
+DECLARE t modulos.turnos;
+BEGIN
     UPDATE modulos.mensajes SET estado = p_estado WHERE turno = p_turno;
-    DELETE FROM modulos.turnos WHERE turno = p_turno;
-$$;
+    DELETE FROM modulos.turnos WHERE turno = p_turno RETURNING * INTO t;
+    IF FOUND AND p_estado = 'atendido' THEN
+        BEGIN
+            PERFORM modulos.programar_seguimiento(t.phone_number_id, t.telefono);
+        EXCEPTION WHEN OTHERS THEN NULL;   -- el seguimiento nunca frena la atencion
+        END;
+    END IF;
+END $$;
 
 -- Fallo el motor. true = todavia no habia respuesta: que conteste el agente de siempre.
 CREATE OR REPLACE FUNCTION modulos.motor_fallo(p_turno uuid, p_workflow text, p_error text) RETURNS boolean
@@ -463,9 +589,6 @@ $$;
 -- El agente de una empresa con catalogo o calificacion tiene una herramienta,
 -- "Acciones", que llama a modulos.accion(). El numero y el telefono los pone
 -- n8n, nunca el modelo: una accion solo ve los datos de la empresa del numero.
-
-CREATE OR REPLACE FUNCTION modulos.norm(p text) RETURNS text
-LANGUAGE sql IMMUTABLE AS $$ SELECT translate(lower(coalesce(p, '')), 'áéíóúüñàèìòùâêîôûãõç', 'aeiouunaeiouaeiouaoc') $$;
 
 CREATE OR REPLACE FUNCTION modulos.precio(p numeric, p_moneda text) RETURNS text
 LANGUAGE sql IMMUTABLE AS $$
@@ -717,6 +840,7 @@ BEGIN
     UPDATE modulos.pedidos SET estado = 'confirmado', confirmado = now(), actualizado = now(),
            numero = (SELECT coalesce(max(numero), 0) + 1 FROM modulos.pedidos WHERE empresa_id = p_empresa)
     WHERE id = v.id RETURNING * INTO v;
+    UPDATE modulos.seguimientos SET estado = 'detenido', motivo = 'compró' WHERE phone_number_id = p_numero AND telefono = p_telefono AND estado = 'activo';
     INSERT INTO public.eventos (workflow_id, phone_number_id, telefono, tipo, datos)
     VALUES ('', p_numero, p_telefono, 'pedido_tomado', jsonb_strip_nulls(jsonb_build_object('pedido', v.id, 'numero', v.numero, 'total', v.total)));
     RETURN format(E'Listo: quedó tomado el %s N° %s. Avisale a la persona, con el número, y decile que el equipo la va a contactar para coordinar. '
@@ -730,6 +854,200 @@ BEGIN
     UPDATE modulos.pedidos SET estado = 'cancelado', actualizado = now() WHERE phone_number_id = p_numero AND telefono = p_telefono AND estado = 'borrador';
     RETURN CASE WHEN FOUND THEN 'Se descartó lo que estaba armado y sin confirmar.'
                 ELSE 'No había nada sin confirmar. Lo que ya está tomado no se cancela desde acá: si quiere cancelarlo, derivá a una persona.' END;
+END $$;
+
+-- ------------------------------------------------- seguimiento y recompra
+
+-- Despues de cada respuesta del agente: si quedo esperando a la persona (la
+-- respuesta termina en pregunta y no se derivo), empieza la secuencia de la empresa.
+CREATE OR REPLACE FUNCTION modulos.programar_seguimiento(p_numero text, p_telefono text) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE
+    v_empresa bigint;
+    v_espera boolean;
+BEGIN
+    SELECT empresa_id INTO v_empresa FROM modulos.numeros WHERE phone_number_id = p_numero;
+    IF v_empresa IS NULL OR NOT EXISTS (SELECT 1 FROM modulos.efectivos(v_empresa) e WHERE e.modulo = 'seguimiento') THEN RETURN; END IF;
+    SELECT split_part(h.message->>'content', '##DERIVAR', 1) LIKE '%?%' AND h.message->>'content' NOT LIKE '%DERIVAR%' INTO v_espera
+    FROM public.n8n_chat_histories h WHERE h.session_id = p_numero || ':' || p_telefono AND h.message->>'type' = 'ai' ORDER BY h.id DESC LIMIT 1;
+    IF coalesce(v_espera, false)
+       AND NOT EXISTS (SELECT 1 FROM public.pausas WHERE phone_number_id = p_numero AND telefono = p_telefono AND hasta > now())
+       AND NOT EXISTS (SELECT 1 FROM modulos.bajas WHERE phone_number_id = p_numero AND telefono = p_telefono) THEN
+        INSERT INTO modulos.seguimientos (phone_number_id, telefono, empresa_id) VALUES (p_numero, p_telefono, v_empresa)
+        ON CONFLICT (phone_number_id, telefono) DO UPDATE SET desde = now(), paso = 0, ultimo = NULL, estado = 'activo', motivo = NULL;
+    ELSE
+        UPDATE modulos.seguimientos SET estado = 'terminado', motivo = 'la conversación quedó cerrada o derivada'
+        WHERE phone_number_id = p_numero AND telefono = p_telefono AND estado = 'activo';
+    END IF;
+END $$;
+
+-- La persona pidio que no le escriban (lo detecta recibir() o lo avisa el agente).
+CREATE OR REPLACE FUNCTION modulos.dar_de_baja(p_empresa bigint, p_numero text, p_telefono text, p_motivo text) RETURNS text
+LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO modulos.bajas (phone_number_id, telefono, empresa_id, motivo) VALUES (p_numero, p_telefono, p_empresa, left(coalesce(p_motivo, ''), 200))
+    ON CONFLICT DO NOTHING;
+    UPDATE modulos.seguimientos SET estado = 'detenido', motivo = 'pidió la baja' WHERE phone_number_id = p_numero AND telefono = p_telefono AND estado = 'activo';
+    RETURN 'Anotado: no se le van a mandar más mensajes de seguimiento ni avisos. Confirmáselo en una línea. Si vuelve a escribir, se la atiende igual.';
+END $$;
+
+-- Ultima compra de cada persona de la empresa: ventas e historial importado y,
+-- si no usa el CRM, tambien los pedidos tomados.
+CREATE OR REPLACE FUNCTION modulos.ultimas_compras(p_empresa bigint) RETURNS TABLE (phone_number_id text, telefono text, fecha date, detalle text)
+LANGUAGE sql STABLE AS $$
+    SELECT DISTINCT ON (c.phone_number_id, c.telefono) c.phone_number_id, c.telefono, c.fecha, c.detalle
+    FROM (
+        SELECT k.phone_number_id, k.telefono, k.fecha, k.detalle FROM modulos.compras k WHERE k.empresa_id = p_empresa
+        UNION ALL
+        SELECT p.phone_number_id, p.telefono, (p.confirmado AT TIME ZONE e.zona)::date, 'Pedido N° ' || p.numero
+        FROM modulos.pedidos p JOIN modulos.empresas e ON e.id = p.empresa_id
+        WHERE p.empresa_id = p_empresa AND p.estado = 'confirmado'
+          AND NOT EXISTS (SELECT 1 FROM modulos.modulos_activos a WHERE a.empresa_id = p_empresa AND a.modulo = 'crm' AND a.activo)
+    ) c
+    ORDER BY c.phone_number_id, c.telefono, c.fecha DESC
+$$;
+
+-- Arma lo que toca mandar ahora. Lo llama tomar_envios(); se puede correr de
+-- mas: cada seguimiento avanza un paso por vez y cada recompra se avisa una vez.
+CREATE OR REPLACE FUNCTION modulos.generar_envios() RETURNS integer
+LANGUAGE plpgsql AS $$
+DECLARE
+    e record;
+    s record;
+    p modulos.seguimiento_pasos;
+    c record;
+    v record;
+    v_hora integer;
+    v_hoy date;
+    v_modo text;
+    v_plantillas integer;
+    v_n integer := 0;
+    v_nombre text;
+BEGIN
+    PERFORM pg_advisory_xact_lock(7304);
+    FOR e IN SELECT em.id, em.zona, em.nombre, x.modulo, x.config FROM modulos.empresas em, LATERAL modulos.efectivos(em.id) x WHERE x.modulo IN ('seguimiento', 'recompra') LOOP
+        v_hora := extract(hour FROM now() AT TIME ZONE e.zona);
+        v_hoy := (now() AT TIME ZONE e.zona)::date;
+
+        IF e.modulo = 'seguimiento' THEN
+            CONTINUE WHEN v_hora < coalesce((e.config->>'hora_desde')::integer, 8) OR v_hora >= coalesce((e.config->>'hora_hasta')::integer, 20);
+            FOR s IN SELECT * FROM modulos.seguimientos WHERE empresa_id = e.id AND estado = 'activo' ORDER BY desde FOR UPDATE SKIP LOCKED LOOP
+                SELECT * INTO p FROM modulos.seguimiento_pasos WHERE empresa_id = e.id AND activo AND orden > s.paso ORDER BY orden, id LIMIT 1;
+                IF NOT FOUND THEN
+                    UPDATE modulos.seguimientos SET estado = 'terminado', motivo = 'se enviaron todos los pasos' WHERE phone_number_id = s.phone_number_id AND telefono = s.telefono;
+                    CONTINUE;
+                END IF;
+                CONTINUE WHEN now() < coalesce(s.ultimo, s.desde) + make_interval(secs => (p.horas * 3600)::double precision);
+                IF EXISTS (SELECT 1 FROM modulos.bajas b WHERE b.phone_number_id = s.phone_number_id AND b.telefono = s.telefono)
+                   OR EXISTS (SELECT 1 FROM public.pausas z WHERE z.phone_number_id = s.phone_number_id AND z.telefono = s.telefono AND z.hasta > now()) THEN
+                    UPDATE modulos.seguimientos SET estado = 'detenido', motivo = 'pidió la baja o la atiende una persona' WHERE phone_number_id = s.phone_number_id AND telefono = s.telefono;
+                    CONTINUE;
+                END IF;
+                -- Meta permite texto libre hasta 24 horas despues del ultimo mensaje de la persona.
+                v_modo := CASE WHEN (SELECT max(m.creado) FROM modulos.mensajes m WHERE m.phone_number_id = s.phone_number_id AND m.telefono = s.telefono) > now() - interval '23 hours 50 minutes'
+                               THEN 'texto' ELSE 'plantilla' END;
+                IF v_modo = 'plantilla' THEN
+                    IF p.plantilla = '' THEN
+                        UPDATE modulos.seguimientos SET estado = 'terminado', motivo = 'pasaron 24 horas y el paso no tiene plantilla' WHERE phone_number_id = s.phone_number_id AND telefono = s.telefono;
+                        CONTINUE;
+                    END IF;
+                    SELECT count(*) INTO v_plantillas FROM modulos.envios x
+                    WHERE x.phone_number_id = s.phone_number_id AND x.canal = 'whatsapp' AND x.modo = 'plantilla' AND x.estado <> 'fallido' AND (x.creado AT TIME ZONE e.zona)::date = v_hoy;
+                    CONTINUE WHEN v_plantillas >= coalesce((e.config->>'limite_diario')::integer, 250);   -- sigue mañana
+                END IF;
+                SELECT coalesce(nullif(k.nombre, ''), 'cliente') INTO v_nombre FROM public.contactos k WHERE k.phone_number_id = s.phone_number_id AND k.telefono = s.telefono;
+                INSERT INTO modulos.envios (empresa_id, phone_number_id, telefono, tipo, canal, destino, modo, texto, plantilla, idioma, parametros, datos)
+                VALUES (e.id, s.phone_number_id, s.telefono, 'seguimiento', 'whatsapp', s.telefono, v_modo, p.mensaje, p.plantilla, p.idioma,
+                        jsonb_build_array(coalesce(v_nombre, 'cliente')), jsonb_build_object('paso', p.orden));
+                UPDATE modulos.seguimientos SET paso = p.orden, ultimo = now() WHERE phone_number_id = s.phone_number_id AND telefono = s.telefono;
+                v_n := v_n + 1;
+            END LOOP;
+
+        ELSE
+            CONTINUE WHEN v_hora < 8 OR v_hora >= 20;
+            -- Vencen hoy o vencieron en la ultima semana: lo mas viejo (historial recien importado) no se avisa.
+            FOR c IN SELECT u.* FROM modulos.ultimas_compras(e.id) u
+                     WHERE u.fecha + coalesce((e.config->>'dias')::integer, 30) BETWEEN v_hoy - 7 AND v_hoy
+                       AND NOT EXISTS (SELECT 1 FROM modulos.recompras r WHERE r.phone_number_id = u.phone_number_id AND r.telefono = u.telefono AND r.compra = u.fecha) LOOP
+                INSERT INTO modulos.recompras (phone_number_id, telefono, empresa_id, compra) VALUES (c.phone_number_id, c.telefono, e.id, c.fecha) ON CONFLICT DO NOTHING;
+                CONTINUE WHEN NOT FOUND;
+                SELECT coalesce(nullif(k.nombre, ''), 'cliente') INTO v_nombre FROM public.contactos k WHERE k.phone_number_id = c.phone_number_id AND k.telefono = c.telefono;
+                v_nombre := coalesce(v_nombre, 'cliente');
+                INSERT INTO public.eventos (workflow_id, phone_number_id, telefono, tipo, datos)
+                VALUES ('', c.phone_number_id, c.telefono, 'recompra', jsonb_build_object('ultima_compra', c.fecha, 'detalle', nullif(c.detalle, '')));
+
+                IF coalesce(e.config->>'avisar_vendedor', 'true') NOT IN ('false', '0') THEN
+                    SELECT ve.nombre, ve.email, ve.whatsapp,
+                           (SELECT nullif(trim(r.config->>'plantilla'), '') FROM modulos.efectivos(e.id) r WHERE r.modulo = 'reparto') AS plantilla,
+                           (SELECT coalesce(nullif(trim(r.config->>'idioma'), ''), 'es') FROM modulos.efectivos(e.id) r WHERE r.modulo = 'reparto') AS idioma
+                    INTO v FROM modulos.asignaciones a JOIN modulos.vendedores ve ON ve.id = a.vendedor_id AND ve.activo
+                    WHERE a.phone_number_id = c.phone_number_id AND a.telefono = c.telefono;
+                    IF NOT FOUND THEN
+                        SELECT NULL::text AS nombre, nullif(n.datos->>'email_derivacion', '') AS email, NULL::text AS whatsapp, NULL::text AS plantilla, 'es' AS idioma
+                        INTO v FROM modulos.numeros n WHERE n.phone_number_id = c.phone_number_id;
+                    END IF;
+                    IF v.email IS NOT NULL THEN
+                        INSERT INTO modulos.envios (empresa_id, phone_number_id, telefono, tipo, canal, destino, asunto, texto)
+                        VALUES (e.id, c.phone_number_id, c.telefono, 'recompra_vendedor', 'email', v.email, 'Recompra: ' || v_nombre || ' (' || e.nombre || ')',
+                                concat('Hace ', v_hoy - c.fecha, ' días de la última compra de ', v_nombre, E'.\n\nÚltima compra: ', to_char(c.fecha, 'DD/MM/YYYY'),
+                                       CASE WHEN c.detalle <> '' THEN ' · ' || c.detalle END,
+                                       CASE WHEN c.telefono ~ '^\d+$' THEN E'\nWhatsApp: +' || c.telefono || E'\nAbrir chat: https://wa.me/' || c.telefono END,
+                                       E'\n\nEs un buen momento para volver a ofrecerle.'));
+                        v_n := v_n + 1;
+                    END IF;
+                    IF v.whatsapp IS NOT NULL AND v.plantilla IS NOT NULL THEN
+                        INSERT INTO modulos.envios (empresa_id, phone_number_id, telefono, tipo, canal, destino, modo, plantilla, idioma, parametros)
+                        VALUES (e.id, c.phone_number_id, c.telefono, 'recompra_vendedor', 'whatsapp', v.whatsapp, 'plantilla', v.plantilla, v.idioma,
+                                jsonb_build_array(v_nombre || CASE WHEN c.telefono ~ '^\d+$' THEN ' (+' || c.telefono || ')' ELSE '' END,
+                                                  'Recompra: su última compra fue el ' || to_char(c.fecha, 'DD/MM/YYYY') || coalesce(' · ' || nullif(c.detalle, ''), '')));
+                        v_n := v_n + 1;
+                    END IF;
+                END IF;
+
+                IF coalesce(trim(e.config->>'plantilla_cliente'), '') <> '' AND c.telefono ~ '^\d+$'
+                   AND NOT EXISTS (SELECT 1 FROM modulos.bajas b WHERE b.phone_number_id = c.phone_number_id AND b.telefono = c.telefono)
+                   AND NOT EXISTS (SELECT 1 FROM public.pausas z WHERE z.phone_number_id = c.phone_number_id AND z.telefono = c.telefono AND z.hasta > now()) THEN
+                    INSERT INTO modulos.envios (empresa_id, phone_number_id, telefono, tipo, canal, destino, modo, plantilla, idioma, parametros, texto)
+                    VALUES (e.id, c.phone_number_id, c.telefono, 'recompra_cliente', 'whatsapp', c.telefono, 'plantilla', trim(e.config->>'plantilla_cliente'),
+                            coalesce(nullif(trim(e.config->>'idioma'), ''), 'es'), jsonb_build_array(v_nombre), '[Mensaje de recompra con la plantilla ' || trim(e.config->>'plantilla_cliente') || ']');
+                    v_n := v_n + 1;
+                END IF;
+            END LOOP;
+        END IF;
+    END LOOP;
+    RETURN v_n;
+END $$;
+
+-- Lo que el workflow tiene que mandar ahora. Lo que quedo tomado y sin
+-- resultado (n8n se reinicio) se da por fallido: no se manda dos veces.
+CREATE OR REPLACE FUNCTION modulos.tomar_envios(p_limite integer DEFAULT 50) RETURNS SETOF modulos.envios
+LANGUAGE plpgsql AS $$
+BEGIN
+    UPDATE modulos.envios SET estado = 'fallido', error = 'quedó sin resultado' WHERE estado = 'tomado' AND creado < now() - interval '30 minutes';
+    PERFORM modulos.generar_envios();
+    RETURN QUERY
+    UPDATE modulos.envios x SET estado = 'tomado'
+    WHERE x.id IN (SELECT id FROM modulos.envios WHERE estado = 'pendiente' ORDER BY id LIMIT p_limite FOR UPDATE SKIP LOCKED)
+    RETURNING x.*;
+END $$;
+
+-- Resultado de un envio. Lo que se le mando a la persona queda en la conversacion,
+-- para que el agente lo sepa cuando ella responda.
+CREATE OR REPLACE FUNCTION modulos.envio_resultado(p_id bigint, p_ok boolean, p_error text DEFAULT NULL) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE x modulos.envios;
+BEGIN
+    UPDATE modulos.envios SET estado = CASE WHEN p_ok THEN 'enviado' ELSE 'fallido' END, enviado = now(), error = left(p_error, 500)
+    WHERE id = p_id AND estado = 'tomado' RETURNING * INTO x;
+    IF NOT FOUND THEN RETURN; END IF;
+    IF p_ok AND x.canal = 'whatsapp' AND x.tipo IN ('seguimiento', 'recompra_cliente') AND x.texto <> '' THEN
+        INSERT INTO public.n8n_chat_histories (session_id, message)
+        VALUES (x.phone_number_id || ':' || x.telefono, jsonb_build_object('type', 'ai', 'content', x.texto, 'tool_calls', '[]'::jsonb,
+                'additional_kwargs', jsonb_build_object('envio', x.tipo), 'response_metadata', '{}'::jsonb, 'invalid_tool_calls', '[]'::jsonb));
+    END IF;
+    INSERT INTO public.eventos (workflow_id, phone_number_id, telefono, tipo, datos)
+    VALUES ('', x.phone_number_id, x.telefono, CASE x.tipo WHEN 'seguimiento' THEN 'seguimiento' ELSE 'aviso_recompra' END,
+            jsonb_strip_nulls(x.datos || jsonb_build_object('ok', p_ok, 'canal', x.canal, 'modo', x.modo, 'a', CASE WHEN x.tipo = 'recompra_vendedor' THEN 'vendedor' END, 'error', left(p_error, 300))));
 END $$;
 
 -- ------------------------------------------------------------------ reparto
@@ -910,6 +1228,11 @@ BEGIN
             || E'\nSi ninguno corresponde, no pongas tema.';
     END IF;
 
+    IF 'seguimiento' = ANY (v_activos) OR 'recompra' = ANY (v_activos) THEN
+        v_prompt := v_prompt || E'\n\nSI NO QUIERE QUE LE ESCRIBAN\nSi la persona pide que no le escriban más o que la den de baja, usá la acción no_contactar y confirmale que no va a recibir más mensajes.';
+        v_acciones := v_acciones || E'\n- no_contactar: la persona pidió que no le escriban más. datos: {"motivo": "lo que dijo"}.';
+    END IF;
+
     IF v_acciones = '' THEN RETURN CASE WHEN v_prompt = '' THEN '{}'::jsonb ELSE jsonb_build_object('prompt', v_prompt) END; END IF;
     RETURN jsonb_build_object(
         'prompt', E'\n\nACCIONES\nTenés la herramienta "Acciones" para consultar y guardar datos del negocio. Usala antes de responder, las veces que haga falta. '
@@ -929,7 +1252,8 @@ DECLARE
 BEGIN
     SELECT empresa_id INTO v_empresa FROM modulos.numeros WHERE phone_number_id = p_numero;
     v_modulo := CASE trim(p_accion) WHEN 'consultar_catalogo' THEN 'catalogo' WHEN 'enviar_foto' THEN 'catalogo' WHEN 'guardar_datos' THEN 'calificacion'
-                                    WHEN 'armar_pedido' THEN 'pedidos' WHEN 'confirmar_pedido' THEN 'pedidos' WHEN 'cancelar_pedido' THEN 'pedidos' END;
+                                    WHEN 'armar_pedido' THEN 'pedidos' WHEN 'confirmar_pedido' THEN 'pedidos' WHEN 'cancelar_pedido' THEN 'pedidos'
+                                    WHEN 'no_contactar' THEN (SELECT e.modulo FROM modulos.efectivos(v_empresa) e WHERE e.modulo IN ('seguimiento', 'recompra') LIMIT 1) END;
     IF v_empresa IS NULL OR v_modulo IS NULL OR NOT EXISTS (SELECT 1 FROM modulos.efectivos(v_empresa) e WHERE e.modulo = v_modulo) THEN
         RETURN format('La acción "%s" no existe. Usá solo las de la lista.', left(p_accion, 60));
     END IF;
@@ -948,6 +1272,7 @@ BEGIN
             WHEN 'armar_pedido' THEN modulos.armar_pedido(v_empresa, p_numero, p_telefono, d)
             WHEN 'confirmar_pedido' THEN modulos.confirmar_pedido(v_empresa, p_numero, p_telefono)
             WHEN 'cancelar_pedido' THEN modulos.cancelar_pedido(v_empresa, p_numero, p_telefono)
+            WHEN 'no_contactar' THEN modulos.dar_de_baja(v_empresa, p_numero, p_telefono, d->>'motivo')
         END;
     EXCEPTION WHEN OTHERS THEN
         v_error := SQLERRM;
@@ -965,14 +1290,19 @@ BEGIN
     FOR t IN SELECT * FROM (VALUES ('empresas','id'), ('numeros','empresa_id'), ('modulos_activos','empresa_id'), ('mensajes','empresa_id'),
                                    ('productos','empresa_id'), ('campos','empresa_id'), ('fichas','empresa_id'), ('adjuntos','empresa_id'),
                                    ('pedidos','empresa_id'), ('pedido_items','empresa_id'), ('vendedores','empresa_id'), ('temas','empresa_id'),
-                                   ('reglas_reparto','empresa_id'), ('asignaciones','empresa_id')) v(tabla, col) LOOP
+                                   ('reglas_reparto','empresa_id'), ('asignaciones','empresa_id'),
+                                   ('seguimiento_pasos','empresa_id'), ('seguimientos','empresa_id'), ('bajas','empresa_id'), ('compras','empresa_id'),
+                                   ('recompras','empresa_id'), ('envios','empresa_id')) v(tabla, col) LOOP
         EXECUTE format('ALTER TABLE modulos.%I ENABLE ROW LEVEL SECURITY', t.tabla);
         EXECUTE format('DROP POLICY IF EXISTS por_empresa ON modulos.%I', t.tabla);
         EXECUTE format('CREATE POLICY por_empresa ON modulos.%I USING (%I = nullif(current_setting(''app.empresa_id'', true), '''')::bigint)', t.tabla, t.col);
     END LOOP;
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'portal_modulos') THEN
         GRANT USAGE ON SCHEMA modulos TO portal_modulos;
-        GRANT SELECT ON modulos.catalogo_modulos, modulos.mensajes, modulos.fichas, modulos.pedidos, modulos.pedido_items TO portal_modulos;
+        GRANT SELECT ON modulos.catalogo_modulos, modulos.mensajes, modulos.fichas, modulos.pedidos, modulos.pedido_items,
+              modulos.seguimientos, modulos.recompras, modulos.envios TO portal_modulos;
+        GRANT SELECT, INSERT, UPDATE, DELETE ON modulos.seguimiento_pasos, modulos.compras, modulos.bajas TO portal_modulos;
+        GRANT USAGE ON SEQUENCE modulos.seguimiento_pasos_id_seq, modulos.compras_id_seq TO portal_modulos;
         GRANT SELECT, INSERT, UPDATE, DELETE ON modulos.empresas, modulos.numeros, modulos.modulos_activos, modulos.productos, modulos.campos,
               modulos.vendedores, modulos.temas, modulos.reglas_reparto, modulos.asignaciones TO portal_modulos;
         GRANT USAGE ON SEQUENCE modulos.productos_id_seq, modulos.vendedores_id_seq, modulos.reglas_reparto_id_seq TO portal_modulos;
@@ -981,7 +1311,7 @@ END $$;
 REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA modulos FROM PUBLIC;
 DO $$ BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'portal_modulos') THEN
-        GRANT EXECUTE ON FUNCTION modulos.efectivos(bigint), modulos.avisos(bigint), modulos.dato_cumplido(bigint, text) TO portal_modulos;
+        GRANT EXECUTE ON FUNCTION modulos.efectivos(bigint), modulos.avisos(bigint), modulos.dato_cumplido(bigint, text), modulos.ultimas_compras(bigint) TO portal_modulos;
     END IF;
 END $$;
 

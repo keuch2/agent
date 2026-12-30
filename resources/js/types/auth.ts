@@ -22,6 +22,8 @@ export type Auth = {
         viewOrders?: boolean;
         manageSellers?: boolean;
         manageTopics?: boolean;
+        manageFollowUps?: boolean;
+        manageRepurchases?: boolean;
         viewStats?: boolean;
         viewConversations?: boolean;
         viewActions?: boolean;
