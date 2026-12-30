@@ -82,11 +82,6 @@ it('is unavailable to tenant users', function () {
     $this->actingAs($this->member)->post(route('admin.support.store', $this->other))->assertForbidden();
 });
 
-it('requires two-factor authentication', function () {
-    $this->actingAs(superadmin(withTwoFactor: false))->post(route('admin.support.store', $this->tenant))
-        ->assertRedirect(route('security.edit'));
-});
-
 it('does not grant support rights to a regular user carrying the session key', function () {
     $this->actingAs($this->member)->withSession(['support_tenant' => ['id' => $this->other->id, 'name' => 'x']]);
 

@@ -7,7 +7,7 @@ use Illuminate\Support\Facades\Schema;
 
 /**
  * `users` is the identity table read before any tenant is known (login,
- * password reset, 2FA challenge), so it is isolated by the Eloquent scope and
+ * password reset), so it is isolated by the Eloquent scope and
  * policies only, not by Row Level Security.
  */
 return new class extends Migration

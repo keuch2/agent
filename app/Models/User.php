@@ -15,11 +15,10 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Carbon;
-use Laravel\Fortify\TwoFactorAuthenticatable;
 use Spatie\Permission\Traits\HasRoles;
 
 /**
- * Identity table: read before a tenant is known (login, password reset, 2FA),
+ * Identity table: read before a tenant is known (login, password reset),
  * so it uses a non-strict tenant scope and no Row Level Security.
  *
  * @property int $id
@@ -29,20 +28,17 @@ use Spatie\Permission\Traits\HasRoles;
  * @property string $email
  * @property Carbon|null $email_verified_at
  * @property string $password
- * @property string|null $two_factor_secret
- * @property string|null $two_factor_recovery_codes
- * @property Carbon|null $two_factor_confirmed_at
  * @property string|null $remember_token
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  * @property-read Tenant|null $tenant
  */
 #[Fillable(['name', 'email', 'password'])]
-#[Hidden(['password', 'two_factor_secret', 'two_factor_recovery_codes', 'remember_token'])]
+#[Hidden(['password', 'remember_token'])]
 class User extends Authenticatable
 {
     /** @use HasFactory<UserFactory> */
-    use HasFactory, HasRoles, Notifiable, SoftDeletes, TwoFactorAuthenticatable;
+    use HasFactory, HasRoles, Notifiable, SoftDeletes;
 
     protected static function booted(): void
     {
@@ -60,7 +56,6 @@ class User extends Authenticatable
             'is_superadmin' => 'boolean',
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
-            'two_factor_confirmed_at' => 'datetime',
         ];
     }
 
@@ -85,10 +80,5 @@ class User extends Authenticatable
         $role = $this->getRoleNames()->first();
 
         return $role ? TenantRole::tryFrom($role) : null;
-    }
-
-    public function hasConfirmedTwoFactor(): bool
-    {
-        return $this->two_factor_confirmed_at !== null;
     }
 }

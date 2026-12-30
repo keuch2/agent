@@ -20,11 +20,9 @@ function tenantUser(?Tenant $tenant = null, TenantRole $role = TenantRole::Admin
         ->create();
 }
 
-function superadmin(bool $withTwoFactor = true): User
+function superadmin(): User
 {
-    $factory = User::factory()->superadmin();
-
-    return ($withTwoFactor ? $factory->withTwoFactor() : $factory)->create();
+    return User::factory()->superadmin()->create();
 }
 
 /**

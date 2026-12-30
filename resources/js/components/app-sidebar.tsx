@@ -15,6 +15,7 @@ import {
     ShoppingCart,
     Tags,
     Send,
+    ShieldCheck,
     Users,
     UsersRound,
 } from 'lucide-react';
@@ -39,6 +40,7 @@ import {
 import { index as templatesIndex } from '@/routes/broadcasts/templates';
 import { index as agentsIndex } from '@/routes/admin/agents';
 import { edit as mailSettings } from '@/routes/admin/settings/mail';
+import { index as superadminsIndex } from '@/routes/admin/superadmins';
 import { index as tenantsIndex } from '@/routes/admin/tenants';
 import { index as catalogIndex } from '@/routes/catalog';
 import { index as followUpsIndex } from '@/routes/follow-ups';
@@ -64,6 +66,11 @@ function navigation(auth: Auth): {
             items: [
                 { title: 'Empresas', href: tenantsIndex(), icon: Building2 },
                 { title: 'Agentes', href: agentsIndex(), icon: Bot },
+                {
+                    title: 'Administradores',
+                    href: superadminsIndex(),
+                    icon: ShieldCheck,
+                },
                 { title: 'Correo', href: mailSettings(), icon: Mail },
             ],
         };

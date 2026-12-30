@@ -42,7 +42,6 @@ class UserController extends Controller
                 'email' => $user->email,
                 'role' => $user->tenantRole()?->value,
                 'role_label' => $user->tenantRole()?->label(),
-                'two_factor' => $user->hasConfirmedTwoFactor(),
                 'is_current' => $user->is($request->user()),
                 'agents' => ($assignments[$user->id] ?? collect())
                     ->map(fn (AgentAssignment $a) => $a->only(['agent_id', ...AgentAssignment::PERMISSIONS, 'own_leads_only']))

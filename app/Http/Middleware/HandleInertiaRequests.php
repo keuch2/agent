@@ -51,8 +51,7 @@ class HandleInertiaRequests extends Middleware
         $tenant = $request->attributes->get('tenant');
 
         return [
-            'user' => $user->only(['id', 'name', 'email', 'is_superadmin', 'email_verified_at', 'created_at', 'updated_at'])
-                + ['two_factor_enabled' => $user->hasConfirmedTwoFactor()],
+            'user' => $user->only(['id', 'name', 'email', 'is_superadmin', 'email_verified_at', 'created_at', 'updated_at']),
             'tenant' => $tenant instanceof Tenant ? $tenant->only(['id', 'name']) : null,
             'support' => $user->is_superadmin ? app(SupportMode::class)->current($request) : null,
             'can' => $tenant instanceof Tenant ? $this->portalAbilities($user, $tenant) : [],

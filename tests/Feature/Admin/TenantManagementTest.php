@@ -9,12 +9,6 @@ use App\Domain\Tenancy\TenantContext;
 use App\Models\User;
 use Illuminate\Support\Facades\Notification;
 
-it('requires two-factor authentication for superadmins', function () {
-    $this->actingAs(superadmin(withTwoFactor: false))
-        ->get(route('admin.tenants.index'))
-        ->assertRedirect(route('security.edit'));
-});
-
 it('lists all tenants for a superadmin', function () {
     Tenant::factory()->count(2)->create();
 

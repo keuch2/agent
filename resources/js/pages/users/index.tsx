@@ -1,5 +1,5 @@
 import { Form, Head, router } from '@inertiajs/react';
-import { Bot, Pencil, Plus, ShieldCheck, Trash2 } from 'lucide-react';
+import { Bot, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import UserController from '@/actions/App/Http/Controllers/Tenant/UserController';
 import Heading from '@/components/heading';
@@ -26,7 +26,6 @@ type TenantUser = {
     email: string;
     role: string | null;
     role_label: string | null;
-    two_factor: boolean;
     is_current: boolean;
     agents: Assignment[];
 };
@@ -372,12 +371,6 @@ export default function UsersIndex({
                                     {user.email}
                                 </p>
                             </div>
-                            {user.two_factor && (
-                                <ShieldCheck
-                                    className="size-4 text-muted-foreground"
-                                    aria-label="Verificación en dos pasos activa"
-                                />
-                            )}
                             <Badge variant="secondary">
                                 {user.role_label ?? 'Sin rol'}
                             </Badge>

@@ -41,7 +41,6 @@ class IdentifyTenant
         $target = $this->support->current($request);
 
         if ($target === null
-            || ! $user->hasConfirmedTwoFactor()
             || ! in_array('tenant', $request->route()?->gatherMiddleware() ?? [], true)) {
             return;
         }

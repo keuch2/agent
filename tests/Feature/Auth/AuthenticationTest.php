@@ -4,7 +4,7 @@ namespace Tests\Feature\Auth;
 
 use App\Models\User;
 use Illuminate\Support\Facades\RateLimiter;
-use Laravel\Fortify\Features;
+use Illuminate\Support\Facades\Route;
 use Tests\TestCase;
 
 class AuthenticationTest extends TestCase
@@ -29,25 +29,16 @@ class AuthenticationTest extends TestCase
         $response->assertRedirect(route('dashboard', absolute: false));
     }
 
-    public function test_users_with_two_factor_enabled_are_redirected_to_two_factor_challenge()
+    public function test_login_never_asks_for_a_second_step()
     {
-        $this->skipUnlessFortifyHas(Features::twoFactorAuthentication());
+        $this->assertFalse(Route::has('two-factor.login'));
 
-        Features::twoFactorAuthentication([
-            'confirm' => true,
-            'confirmPassword' => true,
-        ]);
+        $admin = User::factory()->superadmin()->create();
 
-        $user = User::factory()->withTwoFactor()->create();
+        $this->post(route('login'), ['email' => $admin->email, 'password' => 'password']);
 
-        $response = $this->post(route('login'), [
-            'email' => $user->email,
-            'password' => 'password',
-        ]);
-
-        $response->assertRedirect(route('two-factor.login'));
-        $response->assertSessionHas('login.id', $user->id);
-        $this->assertGuest();
+        $this->assertAuthenticatedAs($admin);
+        $this->get(route('admin.tenants.index'))->assertOk();
     }
 
     public function test_users_can_not_authenticate_with_invalid_password()

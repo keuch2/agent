@@ -53,17 +53,18 @@ Base de n8n en local: la crea el proyecto n8n (`deploy/agentes-schema.sql`). El 
 
 Se sirve desde la raíz de su propio host (Inertia y Wayfinder generan URLs absolutas): VirtualHost `agente-atc.localhost` en `/opt/homebrew/etc/httpd/extra/httpd-agente-atc.conf`. Si el login no responde y el `error_log` de Apache muestra `objc ... fork() ... Crashing instead`, es el mod_php de macOS: usar `php artisan serve --port=8123` para probar.
 
-Usuarios demo (contraseña `password`): `superadmin@misterco.test` (debe activar 2FA), `admin@demo.test`, `lector@demo.test`, `admin@otra.test`.
+Usuarios demo (contraseña `password`): `superadmin@misterco.test`, `admin@demo.test`, `lector@demo.test`, `admin@otra.test`.
 
 ## Multiempresa y accesos
 
 - Una sola base; toda tabla de negocio tiene `tenant_id` y usa el trait `BelongsToTenant`.
 - `TenantContext` guarda la empresa activa del request o job. Sin empresa, las consultas fallan (`MissingTenantContext`) salvo en la conexión de plataforma.
 - Row Level Security de PostgreSQL como segunda barrera: el rol `agente_app` solo ve filas con `tenant_id = app_current_tenant_id()`. Toda tabla nueva con `tenant_id` debe llamar `RowLevelSecurity::enableForTable()` en su migración; un test lo verifica.
-- `users` es la excepción: se lee antes de conocer la empresa (login, 2FA), así que la aíslan el scope y las policies.
+- `users` es la excepción: se lee antes de conocer la empresa (login), así que la aíslan el scope y las policies.
 - Roles por empresa: **Administrador** (gestiona usuarios y ve todos los agentes de su empresa con todos los permisos) y **Lector** (solo los agentes asignados en `agent_user`, con permisos por agente: leads y conversaciones, editar leads, acciones, estadísticas, teléfonos completos y exportar).
 - **La base de n8n no tiene empresas ni RLS**: el único aislamiento al leerla es `AgentAccess`, que da los Phone Number ID que el usuario puede ver. Toda lectura de `AgentData` recibe esa lista; nunca consultar la conexión `agentes` sin ella.
 - El superadmin entra a una empresa en **modo soporte** (queda auditado); desde la ficha de la empresa, "Usuarios y accesos" lo lleva directo a sus usuarios.
+- Puede haber varios superadministradores: se crean en **Administradores** (`/admin/superadmins`), reciben un correo para definir su contraseña y cualquiera puede quitar a los demás, nunca a sí mismo. El portal no usa autenticación en dos pasos (se quitó el 2026-12-30).
 - Se auditan las vistas y cambios de leads, los cambios del embudo y las exportaciones (`audit_logs`).
 
 ## Comandos
