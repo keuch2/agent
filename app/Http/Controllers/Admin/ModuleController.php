@@ -57,7 +57,7 @@ class ModuleController extends Controller
             foreach ($module['fields'] as $field) {
                 $name = "modules.{$module['key']}.config.{$field['clave']}";
                 $rules[$name] = $field['tipo'] === 'texto'
-                    ? ['required', 'string', 'max:'.($field['max'] ?? 1000)]
+                    ? [($field['opcional'] ?? false) ? 'nullable' : 'required', 'string', 'max:'.($field['max'] ?? 1000)]
                     : ['required', 'integer', 'between:'.($field['min'] ?? 0).','.($field['max'] ?? PHP_INT_MAX)];
                 $labels[$name] = mb_strtolower($field['etiqueta']);
             }
@@ -70,7 +70,7 @@ class ModuleController extends Controller
             $config = $input[$module['key']]['config'] ?? [];
 
             foreach ($module['fields'] as $field) {
-                $config[$field['clave']] = $field['tipo'] === 'texto' ? trim((string) $config[$field['clave']]) : (int) $config[$field['clave']];
+                $config[$field['clave']] = $field['tipo'] === 'texto' ? trim((string) ($config[$field['clave']] ?? '')) : (int) $config[$field['clave']];
             }
 
             $new[$module['key']] = ['active' => (bool) $input[$module['key']]['active'], 'config' => $config];

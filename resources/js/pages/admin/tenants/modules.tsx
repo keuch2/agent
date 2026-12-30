@@ -22,6 +22,7 @@ type Module = {
         tipo: string;
         min?: number;
         max?: number;
+        opcional?: boolean;
     }[];
     active: boolean;
     config: Record<string, number | string>;
@@ -94,7 +95,7 @@ function ModuleFields({
                                         id={id}
                                         name={`${name}[config][${field.clave}]`}
                                         maxLength={field.max}
-                                        required={active}
+                                        required={active && !field.opcional}
                                         defaultValue={
                                             module.config[field.clave]
                                         }

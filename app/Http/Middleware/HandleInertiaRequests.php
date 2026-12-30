@@ -8,6 +8,7 @@ use App\Domain\Modules\Catalog;
 use App\Domain\Modules\ModuleStore;
 use App\Domain\Modules\Orders;
 use App\Domain\Modules\ProfileFields;
+use App\Domain\Modules\Routing;
 use App\Domain\Tenancy\Models\Tenant;
 use App\Domain\Tenancy\Support\SupportMode;
 use App\Models\User;
@@ -75,6 +76,8 @@ class HandleInertiaRequests extends Middleware
             'manageUsers' => $admin,
             'manageCatalog' => in_array(Catalog::MODULE, $modules, true),
             'manageLeadFields' => in_array(ProfileFields::MODULE, $modules, true),
+            'manageSellers' => in_array(Routing::MODULE, $modules, true),
+            'manageTopics' => in_array(Routing::TOPICS_MODULE, $modules, true),
             'viewStats' => $access->grantsWith($user, AgentAbility::ViewStats)->isNotEmpty(),
             'viewConversations' => $conversations,
             'viewOrders' => $conversations && in_array(Orders::MODULE, $enabled, true),

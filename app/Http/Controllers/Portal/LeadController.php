@@ -22,6 +22,7 @@ use App\Domain\Leads\Models\LeadTag;
 use App\Domain\Modules\ModuleStore;
 use App\Domain\Modules\Orders;
 use App\Domain\Modules\ProfileFields;
+use App\Domain\Modules\Routing;
 use App\Domain\Tenancy\Models\Tenant;
 use App\Domain\Tenancy\TenantContext;
 use App\Http\Requests\Portal\LeadBulkRequest;
@@ -190,6 +191,7 @@ class LeadController extends PortalController
             'messages' => $data->messages($pids, $lead->telefono),
             'profile' => $this->profile($request, $pids, $lead->telefono),
             'orders' => $this->orders($request, $pids, $lead->telefono),
+            'seller' => $this->seller($request, $pids, $lead->telefono),
             'events' => array_values(array_map(fn (array $a) => [
                 'type' => $a['tipo'],
                 'at' => $a['creado'],
@@ -217,6 +219,29 @@ class LeadController extends PortalController
             return app(ProfileFields::class)->profile($tenant, $phoneNumberIds, $telefono);
         } catch (Throwable $e) {
             Log::warning('No se pudo leer la ficha del contacto en n8n', ['error' => $e->getMessage()]);
+
+            return null;
+        }
+    }
+
+    /**
+     * The seller the agent assigned the contact to (module "reparto").
+     *
+     * @param  list<string>  $phoneNumberIds
+     * @return array{name: string, since: string}|null
+     */
+    private function seller(Request $request, array $phoneNumberIds, string $telefono): ?array
+    {
+        $tenant = $request->attributes->get('tenant');
+
+        if (! $tenant instanceof Tenant || ! app(ModuleStore::class)->isEnabled($tenant, Routing::MODULE)) {
+            return null;
+        }
+
+        try {
+            return app(Routing::class)->sellerOf($tenant, $phoneNumberIds, $telefono);
+        } catch (Throwable $e) {
+            Log::warning('No se pudo leer el vendedor del contacto en n8n', ['error' => $e->getMessage()]);
 
             return null;
         }

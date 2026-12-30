@@ -39,7 +39,8 @@ CREATE INDEX IF NOT EXISTS numeros_empresa_idx ON modulos.numeros (empresa_id);
 
 -- Modulos que existen. "requiere": lista de grupos; de cada grupo tiene que
 -- cumplirse al menos uno (otro modulo, o "dato:x"). "campos": lo que se puede
--- configurar, para que el portal arme el formulario ("tipo": entero o texto).
+-- configurar, para que el portal arme el formulario ("tipo": entero o texto;
+-- "opcional": un texto que puede quedar vacio).
 CREATE TABLE IF NOT EXISTS modulos.catalogo_modulos (
     clave       text    PRIMARY KEY,
     nombre      text    NOT NULL,
@@ -63,7 +64,14 @@ INSERT INTO modulos.catalogo_modulos (clave, nombre, descripcion, orden, requier
  '[["dato:datos_a_pedir"]]', '[]', true),
 ('pedidos', 'Pedidos y presupuestos', 'El agente arma el pedido, le muestra el resumen a la persona y lo toma recién cuando lo confirma. Con catálogo usa sus productos y precios; sin catálogo anota lo que se pide, como un presupuesto.', 50, '[]',
  '[{"clave":"nombre","etiqueta":"Cómo se llama (pedido, presupuesto, reserva…)","tipo":"texto","defecto":"pedido","max":30},
-   {"clave":"datos_extra","etiqueta":"Qué pedirle a la persona antes de armarlo","tipo":"texto","defecto":"Dirección de entrega y forma de pago","max":200}]', true)
+   {"clave":"datos_extra","etiqueta":"Qué pedirle a la persona antes de armarlo","tipo":"texto","defecto":"Dirección de entrega y forma de pago","max":200}]', true),
+('reparto', 'Reparto entre vendedores', 'Cuando el agente deriva una conversación, la asigna a un vendedor: por las reglas de la empresa (tema, país, datos de la persona), al que ya la atendía o por turno entre los que están en horario. El vendedor recibe el aviso por email y por WhatsApp.', 60,
+ '[["dato:vendedores_cargados"]]',
+ '[{"clave":"conserva_dias","etiqueta":"Días que una persona conserva su vendedor (0: se reparte siempre)","tipo":"entero","defecto":180,"min":0,"max":3650},
+   {"clave":"plantilla","etiqueta":"Plantilla de WhatsApp para avisar al vendedor (vacío: solo email)","tipo":"texto","defecto":"","max":80,"opcional":true},
+   {"clave":"idioma","etiqueta":"Idioma de la plantilla","tipo":"texto","defecto":"es","max":10}]', true),
+('temas', 'Derivación por tema', 'El agente clasifica cada derivación en un tema de la empresa (ventas, reclamos, soporte…). Cada tema puede tener su email, y las reglas de reparto pueden mandarlo a ciertos vendedores.', 70,
+ '[["dato:temas_cargados"]]', '[]', true)
 ON CONFLICT (clave) DO UPDATE SET nombre = EXCLUDED.nombre, descripcion = EXCLUDED.descripcion, orden = EXCLUDED.orden,
     requiere = EXCLUDED.requiere, campos = EXCLUDED.campos, disponible = EXCLUDED.disponible;
 
@@ -162,6 +170,61 @@ CREATE TABLE IF NOT EXISTS modulos.pedido_items (
 );
 CREATE INDEX IF NOT EXISTS pedido_items_pedido_idx ON modulos.pedido_items (pedido_id);
 
+-- Vendedores de la empresa, para repartir las conversaciones derivadas.
+CREATE TABLE IF NOT EXISTS modulos.vendedores (
+    id              bigserial   PRIMARY KEY,
+    empresa_id      bigint      NOT NULL REFERENCES modulos.empresas (id),
+    nombre          text        NOT NULL,
+    email           text,
+    whatsapp        text,                            -- solo numeros, con codigo de pais
+    horario         jsonb,                           -- {"dias": [1..7, lunes = 1], "desde": "08:00", "hasta": "18:00"}; NULL = siempre
+    usuario_id      bigint,                          -- users.id del portal, si entra con su usuario
+    activo          boolean     NOT NULL DEFAULT true,
+    ultimo_asignado timestamptz,                     -- para repartir por turno
+    actualizado     timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS vendedores_empresa_idx ON modulos.vendedores (empresa_id);
+
+-- Temas en los que el agente clasifica una derivacion.
+CREATE TABLE IF NOT EXISTS modulos.temas (
+    empresa_id  bigint  NOT NULL REFERENCES modulos.empresas (id),
+    clave       text    NOT NULL CHECK (clave ~ '^[a-z][a-z0-9_]{0,39}$'),
+    nombre      text    NOT NULL,
+    descripcion text    NOT NULL DEFAULT '',         -- cuando corresponde, para el agente
+    email       text,                                -- a quien avisar si no se asigna un vendedor
+    orden       integer NOT NULL DEFAULT 0,
+    activo      boolean NOT NULL DEFAULT true,
+    PRIMARY KEY (empresa_id, clave)
+);
+
+-- Reglas de reparto, en orden: la primera que coincide y tiene un vendedor en
+-- horario se queda con la conversacion. Una condicion vacia no se mira.
+CREATE TABLE IF NOT EXISTS modulos.reglas_reparto (
+    id          bigserial PRIMARY KEY,
+    empresa_id  bigint    NOT NULL REFERENCES modulos.empresas (id),
+    orden       integer   NOT NULL DEFAULT 0,
+    nombre      text      NOT NULL,
+    tema        text      NOT NULL DEFAULT '',       -- clave de modulos.temas
+    pais        text      NOT NULL DEFAULT '',       -- prefijo del telefono: 595, 54…
+    campo       text      NOT NULL DEFAULT '',       -- clave de modulos.campos (zona, tipo de cliente…)
+    valores     jsonb     NOT NULL DEFAULT '[]',     -- valores de ese dato que coinciden
+    vendedores  jsonb     NOT NULL DEFAULT '[]',     -- ids de modulos.vendedores
+    activo      boolean   NOT NULL DEFAULT true
+);
+CREATE INDEX IF NOT EXISTS reglas_reparto_empresa_idx ON modulos.reglas_reparto (empresa_id, orden);
+
+-- Quien atiende a cada persona. Una fila por persona: no hay doble asignacion.
+CREATE TABLE IF NOT EXISTS modulos.asignaciones (
+    phone_number_id text        NOT NULL,
+    telefono        text        NOT NULL,
+    empresa_id      bigint      NOT NULL REFERENCES modulos.empresas (id),
+    vendedor_id     bigint      NOT NULL REFERENCES modulos.vendedores (id) ON DELETE CASCADE,
+    asignado        timestamptz NOT NULL DEFAULT now(),
+    veces           integer     NOT NULL DEFAULT 1,
+    PRIMARY KEY (phone_number_id, telefono)
+);
+CREATE INDEX IF NOT EXISTS asignaciones_vendedor_idx ON modulos.asignaciones (vendedor_id);
+
 CREATE TABLE IF NOT EXISTS modulos.modulos_activos (
     empresa_id  bigint      NOT NULL REFERENCES modulos.empresas (id),
     modulo      text        NOT NULL REFERENCES modulos.catalogo_modulos (clave),
@@ -194,6 +257,9 @@ CREATE TABLE IF NOT EXISTS modulos.mensajes (
     UNIQUE (phone_number_id, wamid)
 );
 ALTER TABLE modulos.mensajes ADD COLUMN IF NOT EXISTS medio text;
+-- Cuando lo mando la persona, segun Meta. Los avisos pueden llegar desordenados:
+-- los mensajes de un turno se juntan en este orden, no en el de llegada.
+ALTER TABLE modulos.mensajes ADD COLUMN IF NOT EXISTS enviado timestamptz;
 CREATE INDEX IF NOT EXISTS mensajes_contacto_idx ON modulos.mensajes (phone_number_id, telefono, id);
 CREATE INDEX IF NOT EXISTS mensajes_turno_idx ON modulos.mensajes (turno);
 
@@ -214,6 +280,8 @@ LANGUAGE sql STABLE AS $$
     SELECT CASE p_dato
         WHEN 'productos_cargados' THEN EXISTS (SELECT 1 FROM modulos.productos WHERE empresa_id = p_empresa AND activo)
         WHEN 'datos_a_pedir' THEN EXISTS (SELECT 1 FROM modulos.campos WHERE empresa_id = p_empresa AND activo)
+        WHEN 'vendedores_cargados' THEN EXISTS (SELECT 1 FROM modulos.vendedores WHERE empresa_id = p_empresa AND activo)
+        WHEN 'temas_cargados' THEN EXISTS (SELECT 1 FROM modulos.temas WHERE empresa_id = p_empresa AND activo)
         ELSE false END
 $$;
 
@@ -264,8 +332,9 @@ $$;
 -- publicacion. Se guarda el primero de cada persona.
 DROP FUNCTION IF EXISTS modulos.recibir(text, text, text, text, text);
 DROP FUNCTION IF EXISTS modulos.recibir(text, text, text, text, text, text);
+DROP FUNCTION IF EXISTS modulos.recibir(text, text, text, text, text, text, text);
 CREATE OR REPLACE FUNCTION modulos.recibir(p_numero text, p_telefono text, p_wamid text, p_tipo text, p_texto text,
-                                           p_medio text DEFAULT NULL, p_referido text DEFAULT NULL) RETURNS boolean
+                                           p_medio text DEFAULT NULL, p_referido text DEFAULT NULL, p_enviado text DEFAULT NULL) RETURNS boolean
 LANGUAGE sql AS $$
     WITH origen AS (
         INSERT INTO modulos.fichas (phone_number_id, telefono, empresa_id, origen)
@@ -276,8 +345,9 @@ LANGUAGE sql AS $$
         WHERE n.phone_number_id = p_numero AND x.r IS NOT NULL AND jsonb_typeof(x.r) = 'object'
         ON CONFLICT (phone_number_id, telefono) DO UPDATE SET origen = EXCLUDED.origen, actualizado = now() WHERE modulos.fichas.origen IS NULL),
     nuevo AS (
-        INSERT INTO modulos.mensajes (phone_number_id, wamid, empresa_id, telefono, tipo, texto, medio)
-        SELECT n.phone_number_id, p_wamid, n.empresa_id, p_telefono, p_tipo, coalesce(p_texto, ''), nullif(p_medio, '')
+        INSERT INTO modulos.mensajes (phone_number_id, wamid, empresa_id, telefono, tipo, texto, medio, enviado)
+        SELECT n.phone_number_id, p_wamid, n.empresa_id, p_telefono, p_tipo, coalesce(p_texto, ''), nullif(p_medio, ''),
+               CASE WHEN p_enviado ~ '^\d{9,11}$' THEN to_timestamp(p_enviado::bigint) END
         FROM modulos.numeros n WHERE n.phone_number_id = p_numero
         ON CONFLICT (phone_number_id, wamid) DO NOTHING RETURNING 1)
     SELECT EXISTS (SELECT 1 FROM nuevo)
@@ -320,11 +390,11 @@ BEGIN
 
     WITH tomados AS (
         UPDATE modulos.mensajes SET estado = 'en_proceso', turno = v_turno
-        WHERE phone_number_id = p_numero AND telefono = p_telefono AND estado = 'pendiente' RETURNING id, tipo, texto, medio)
-    SELECT string_agg(texto, E'\n' ORDER BY id) FILTER (WHERE tipo = 'text'),
-           CASE WHEN bool_or(tipo = 'text') THEN 'text' ELSE (array_agg(tipo ORDER BY id DESC))[1] END,
-           coalesce(jsonb_agg(tipo ORDER BY id) FILTER (WHERE tipo <> 'text'), '[]'),
-           jsonb_agg(jsonb_build_object('id', id, 'tipo', tipo, 'texto', texto, 'medio', medio) ORDER BY id)
+        WHERE phone_number_id = p_numero AND telefono = p_telefono AND estado = 'pendiente' RETURNING id, tipo, texto, medio, coalesce(enviado, creado) AS cuando)
+    SELECT string_agg(texto, E'\n' ORDER BY cuando, id) FILTER (WHERE tipo = 'text'),
+           CASE WHEN bool_or(tipo = 'text') THEN 'text' ELSE (array_agg(tipo ORDER BY cuando DESC, id DESC))[1] END,
+           coalesce(jsonb_agg(tipo ORDER BY cuando, id) FILTER (WHERE tipo <> 'text'), '[]'),
+           jsonb_agg(jsonb_build_object('id', id, 'tipo', tipo, 'texto', texto, 'medio', medio) ORDER BY cuando, id)
     INTO v_texto, v_tipo, v_otros, v_partes FROM tomados;
     RETURN jsonb_build_object('estado', 'mio', 'turno', v_turno, 'texto', coalesce(v_texto, ''), 'tipo', v_tipo, 'otros', v_otros, 'partes', v_partes);
 END $$;
@@ -657,6 +727,106 @@ BEGIN
                 ELSE 'No había nada sin confirmar. Lo que ya está tomado no se cancela desde acá: si quiere cancelarlo, derivá a una persona.' END;
 END $$;
 
+-- ------------------------------------------------------------------ reparto
+
+CREATE OR REPLACE FUNCTION modulos.en_horario(p_horario jsonb, p_zona text) RETURNS boolean
+LANGUAGE sql STABLE AS $$
+    SELECT p_horario IS NULL OR p_horario = '{}' OR (
+        (NOT p_horario ? 'dias' OR p_horario->'dias' @> to_jsonb(extract(isodow FROM now() AT TIME ZONE p_zona)::integer))
+        AND (now() AT TIME ZONE p_zona)::time BETWEEN coalesce(nullif(p_horario->>'desde', '')::time, '00:00') AND coalesce(nullif(p_horario->>'hasta', '')::time, '23:59:59'))
+$$;
+
+-- A quien va una conversacion que el agente deriva. Lee el tema que el agente
+-- puso en el resumen ("[tema: clave]"), asigna un vendedor y devuelve a quien
+-- avisar y que contarle:
+--   {"resumen", "tema", "vendedor": {id, nombre, email, whatsapp}, "fuera_de_horario",
+--    "email", "detalle", "plantilla", "idioma"}
+-- Orden: regla del tema; el vendedor que ya tenia; las demas reglas; turno.
+CREATE OR REPLACE FUNCTION modulos.derivar_a(p_numero text, p_telefono text, p_resumen text) RETURNS jsonb
+LANGUAGE plpgsql AS $$
+DECLARE
+    v_empresa modulos.empresas;
+    v_activos text[];
+    v_cfg jsonb := '{}';
+    v_clave text := lower(substring(p_resumen from '\[\s*tema\s*:\s*([A-Za-z0-9_]+)\s*\]'));
+    v_resumen text := trim(regexp_replace(coalesce(p_resumen, ''), '\[\s*tema\s*:[^\]]*\]\s*', ''));
+    v_tema modulos.temas;
+    v_ficha jsonb;
+    v modulos.vendedores;
+    r modulos.reglas_reparto;
+    v_motivo text;
+    v_fuera boolean := false;
+    v_paso integer;
+    v_detalle text;
+BEGIN
+    SELECT e.* INTO v_empresa FROM modulos.numeros n JOIN modulos.empresas e ON e.id = n.empresa_id WHERE n.phone_number_id = p_numero;
+    IF NOT FOUND THEN RETURN NULL; END IF;
+    SELECT coalesce(array_agg(modulo), '{}') INTO v_activos FROM modulos.efectivos(v_empresa.id);
+    SELECT coalesce(datos, '{}') INTO v_ficha FROM modulos.fichas WHERE phone_number_id = p_numero AND telefono = p_telefono;
+    v_ficha := coalesce(v_ficha, '{}');
+    IF 'temas' = ANY (v_activos) AND v_clave IS NOT NULL THEN
+        SELECT * INTO v_tema FROM modulos.temas WHERE empresa_id = v_empresa.id AND activo AND clave = v_clave;
+    END IF;
+
+    IF 'reparto' = ANY (v_activos) THEN
+        SELECT config INTO v_cfg FROM modulos.efectivos(v_empresa.id) WHERE modulo = 'reparto';
+        PERFORM pg_advisory_xact_lock(hashtextextended('reparto:' || v_empresa.id, 7303));
+        -- Paso 1: reglas del tema. 2: su vendedor de siempre. 3: las demas reglas. 4: turno. 5: turno, aunque este fuera de horario.
+        FOR v_paso IN 1..5 LOOP
+            IF v_paso = 2 THEN
+                SELECT ve.* INTO v FROM modulos.asignaciones a JOIN modulos.vendedores ve ON ve.id = a.vendedor_id
+                WHERE a.phone_number_id = p_numero AND a.telefono = p_telefono AND ve.activo
+                  AND a.asignado > now() - make_interval(days => coalesce((v_cfg->>'conserva_dias')::integer, 180));
+                IF FOUND THEN v_motivo := 'ya era su vendedor'; v_fuera := NOT modulos.en_horario(v.horario, v_empresa.zona); END IF;
+            ELSIF v_paso IN (1, 3) THEN
+                FOR r IN SELECT * FROM modulos.reglas_reparto x
+                         WHERE x.empresa_id = v_empresa.id AND x.activo
+                           AND CASE WHEN v_paso = 1 THEN x.tema <> '' AND x.tema = v_tema.clave ELSE x.tema = '' END
+                           AND (x.pais = '' OR p_telefono LIKE x.pais || '%')
+                           AND (x.campo = '' OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(x.valores) o WHERE modulos.norm(o) = modulos.norm(v_ficha->>x.campo)))
+                         ORDER BY x.orden, x.id LOOP
+                    SELECT ve.* INTO v FROM modulos.vendedores ve
+                    WHERE ve.empresa_id = v_empresa.id AND ve.activo AND r.vendedores @> to_jsonb(ve.id) AND modulos.en_horario(ve.horario, v_empresa.zona)
+                    ORDER BY ve.ultimo_asignado NULLS FIRST, ve.id LIMIT 1;
+                    IF FOUND THEN v_motivo := 'regla: ' || r.nombre; EXIT; END IF;
+                END LOOP;
+            ELSE
+                SELECT ve.* INTO v FROM modulos.vendedores ve
+                WHERE ve.empresa_id = v_empresa.id AND ve.activo AND (v_paso = 5 OR modulos.en_horario(ve.horario, v_empresa.zona))
+                ORDER BY ve.ultimo_asignado NULLS FIRST, ve.id LIMIT 1;
+                IF FOUND THEN v_motivo := 'turno'; v_fuera := v_paso = 5; END IF;
+            END IF;
+            EXIT WHEN v.id IS NOT NULL;
+        END LOOP;
+
+        IF v.id IS NOT NULL THEN
+            UPDATE modulos.vendedores SET ultimo_asignado = now() WHERE id = v.id;
+            INSERT INTO modulos.asignaciones AS a (phone_number_id, telefono, empresa_id, vendedor_id) VALUES (p_numero, p_telefono, v_empresa.id, v.id)
+            ON CONFLICT (phone_number_id, telefono) DO UPDATE SET vendedor_id = EXCLUDED.vendedor_id, asignado = now(),
+                veces = CASE WHEN a.vendedor_id = EXCLUDED.vendedor_id THEN a.veces + 1 ELSE 1 END;
+            INSERT INTO public.eventos (workflow_id, phone_number_id, telefono, tipo, datos)
+            VALUES ('', p_numero, p_telefono, 'asignado', jsonb_strip_nulls(jsonb_build_object(
+                'vendedor', v.id, 'nombre', v.nombre, 'motivo', v_motivo, 'tema', v_tema.clave, 'fuera_de_horario', nullif(v_fuera, false))));
+        END IF;
+    END IF;
+
+    -- Lo que el vendedor necesita saber: los datos de la persona y lo ultimo que se le tomo.
+    SELECT concat_ws(E'\n\n',
+        (SELECT E'Datos de la persona:\n' || string_agg('- ' || k.etiqueta || ': ' || (v_ficha->>k.clave), E'\n' ORDER BY k.orden, k.clave)
+         FROM modulos.campos k WHERE k.empresa_id = v_empresa.id AND v_ficha ? k.clave),
+        (SELECT modulos.resumen_pedido(p.id, coalesce(nullif(trim((SELECT e.config->>'nombre' FROM modulos.efectivos(v_empresa.id) e WHERE e.modulo = 'pedidos')), ''), 'pedido'))
+         FROM modulos.pedidos p WHERE p.phone_number_id = p_numero AND p.telefono = p_telefono AND p.estado = 'confirmado' AND p.confirmado > now() - interval '1 hour'
+         ORDER BY p.id DESC LIMIT 1))
+    INTO v_detalle;
+
+    RETURN jsonb_strip_nulls(jsonb_build_object(
+        'resumen', v_resumen, 'tema', v_tema.nombre, 'detalle', nullif(v_detalle, ''),
+        'vendedor', CASE WHEN v.id IS NOT NULL THEN jsonb_build_object('id', v.id, 'nombre', v.nombre, 'email', v.email, 'whatsapp', v.whatsapp) END,
+        'fuera_de_horario', nullif(v_fuera, false), 'motivo', v_motivo,
+        'email', coalesce(nullif(v.email, ''), nullif(v_tema.email, '')),
+        'plantilla', nullif(trim(v_cfg->>'plantilla'), ''), 'idioma', coalesce(nullif(trim(v_cfg->>'idioma'), ''), 'es')));
+END $$;
+
 -- Lo que el agente tiene que saber para usar los modulos activos de la empresa:
 -- "prompt" se suma a sus instrucciones y "acciones" describe la herramienta.
 -- Sin acciones disponibles devuelve '{}' y atiende el agente sin herramienta.
@@ -728,7 +898,14 @@ BEGIN
             || E'\n- cancelar_pedido: descarta el ' || v_t || E' armado y sin confirmar. datos: {}.';
     END IF;
 
-    IF v_acciones = '' THEN RETURN '{}'; END IF;
+    IF 'temas' = ANY (v_activos) THEN
+        v_prompt := v_prompt || E'\n\nTEMAS DE DERIVACIÓN\nCuando derives, elegí el tema que corresponde y escribilo entre corchetes al comienzo del resumen, así: ##DERIVAR## [tema: clave] resumen. Temas:\n'
+            || (SELECT string_agg('- ' || t.clave || ': ' || t.nombre || CASE WHEN t.descripcion <> '' THEN ' (' || t.descripcion || ')' ELSE '' END, E'\n' ORDER BY t.orden, t.clave)
+                FROM modulos.temas t WHERE t.empresa_id = v_empresa AND t.activo)
+            || E'\nSi ninguno corresponde, no pongas tema.';
+    END IF;
+
+    IF v_acciones = '' THEN RETURN CASE WHEN v_prompt = '' THEN '{}'::jsonb ELSE jsonb_build_object('prompt', v_prompt) END; END IF;
     RETURN jsonb_build_object(
         'prompt', E'\n\nACCIONES\nTenés la herramienta "Acciones" para consultar y guardar datos del negocio. Usala antes de responder, las veces que haga falta. '
                   || 'La persona no ve las acciones: no las nombres.' || v_prompt,
@@ -782,7 +959,8 @@ DECLARE t record;
 BEGIN
     FOR t IN SELECT * FROM (VALUES ('empresas','id'), ('numeros','empresa_id'), ('modulos_activos','empresa_id'), ('mensajes','empresa_id'),
                                    ('productos','empresa_id'), ('campos','empresa_id'), ('fichas','empresa_id'), ('adjuntos','empresa_id'),
-                                   ('pedidos','empresa_id'), ('pedido_items','empresa_id')) v(tabla, col) LOOP
+                                   ('pedidos','empresa_id'), ('pedido_items','empresa_id'), ('vendedores','empresa_id'), ('temas','empresa_id'),
+                                   ('reglas_reparto','empresa_id'), ('asignaciones','empresa_id')) v(tabla, col) LOOP
         EXECUTE format('ALTER TABLE modulos.%I ENABLE ROW LEVEL SECURITY', t.tabla);
         EXECUTE format('DROP POLICY IF EXISTS por_empresa ON modulos.%I', t.tabla);
         EXECUTE format('CREATE POLICY por_empresa ON modulos.%I USING (%I = nullif(current_setting(''app.empresa_id'', true), '''')::bigint)', t.tabla, t.col);
@@ -790,8 +968,9 @@ BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'portal_modulos') THEN
         GRANT USAGE ON SCHEMA modulos TO portal_modulos;
         GRANT SELECT ON modulos.catalogo_modulos, modulos.mensajes, modulos.fichas, modulos.pedidos, modulos.pedido_items TO portal_modulos;
-        GRANT SELECT, INSERT, UPDATE, DELETE ON modulos.empresas, modulos.numeros, modulos.modulos_activos, modulos.productos, modulos.campos TO portal_modulos;
-        GRANT USAGE ON SEQUENCE modulos.productos_id_seq TO portal_modulos;
+        GRANT SELECT, INSERT, UPDATE, DELETE ON modulos.empresas, modulos.numeros, modulos.modulos_activos, modulos.productos, modulos.campos,
+              modulos.vendedores, modulos.temas, modulos.reglas_reparto, modulos.asignaciones TO portal_modulos;
+        GRANT USAGE ON SEQUENCE modulos.productos_id_seq, modulos.vendedores_id_seq, modulos.reglas_reparto_id_seq TO portal_modulos;
     END IF;
 END $$;
 REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA modulos FROM PUBLIC;

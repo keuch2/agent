@@ -21,7 +21,7 @@ use Throwable;
  *
  * A tenant without a row in `modulos.empresas` works as it did before modules.
  *
- * @phpstan-type Field array{clave: string, etiqueta: string, tipo: string, defecto?: mixed, min?: int, max?: int}
+ * @phpstan-type Field array{clave: string, etiqueta: string, tipo: string, defecto?: mixed, min?: int, max?: int, opcional?: bool}
  * @phpstan-type Module array{key: string, name: string, description: string, fields: list<Field>, active: bool, config: array<string, mixed>, missing: list<string>|null}
  */
 final class ModuleStore

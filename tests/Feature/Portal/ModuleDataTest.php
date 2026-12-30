@@ -224,3 +224,59 @@ it('lists the orders the agent took, only of the agents the user can see', funct
         ->assertInertia(fn ($page) => $page->has('orders.data', 1)->where('orders.data.0.number', 2));
     $this->actingAs(tenantUser(Tenant::factory()->create()))->get(route('orders.index'))->assertNotFound();
 });
+
+it('loads sellers, rules and topics, and the agent assigns by them', function () {
+    $owner = DB::connection('pgsql_owner');
+    turnOn($this->tenant, 'reparto', 'temas');
+    $seller = ['nombre' => 'Ana', 'email' => 'ana@ejemplo.com', 'whatsapp' => '+595 981 000 001', 'con_horario' => '0', 'activo' => '1'];
+
+    $this->actingAs($this->admin)->post(route('sellers.store'), $seller)->assertSessionHasNoErrors();
+    $this->post(route('sellers.store'), [...$seller, 'nombre' => 'Beto', 'email' => '', 'whatsapp' => ''])->assertSessionHasErrors('email');
+    $this->post(route('sellers.store'), [...$seller, 'nombre' => 'Beto', 'con_horario' => '1', 'dias' => ['1', '5'], 'desde' => '18:00', 'hasta' => '09:00'])->assertSessionHasErrors('hasta');
+    $this->post(route('sellers.store'), [...$seller, 'nombre' => 'Beto', 'con_horario' => '1', 'dias' => ['5', '1'], 'desde' => '09:00', 'hasta' => '18:00'])->assertSessionHasNoErrors();
+    $this->post(route('topics.store'), ['nombre' => 'Reclamos', 'descripcion' => 'Quejas', 'email' => 'soporte@ejemplo.com', 'orden' => '1', 'activo' => '1'])->assertSessionHasNoErrors();
+
+    [$ana, $beto] = $owner->table('modulos.vendedores')->orderBy('id')->pluck('id')->all();
+    $rule = ['nombre' => 'Reclamos a Beto', 'orden' => '1', 'tema' => 'reclamos', 'pais' => '', 'campo' => '', 'valores' => '', 'vendedores' => [$beto, 999999], 'activo' => '1'];
+    $this->post(route('routing-rules.store'), [...$rule, 'vendedores' => []])->assertSessionHasErrors('vendedores');
+    $this->post(route('routing-rules.store'), $rule)->assertSessionHasNoErrors();
+
+    $this->get(route('sellers.index'))->assertInertia(fn ($page) => $page->component('sellers/index')
+        ->where('sellers.0.whatsapp', '595981000001')->where('sellers.0.horario', null)
+        ->where('sellers.1.horario', ['dias' => [1, 5], 'desde' => '09:00', 'hasta' => '18:00'])
+        ->where('rules.0.vendedores', [$beto])->where('topics', [['value' => 'reclamos', 'label' => 'Reclamos']]));
+    $this->get(route('topics.index'))->assertInertia(fn ($page) => $page->where('topics.0.clave', 'reclamos')->where('withRouting', true));
+    expect(agentModules('111')['modulos'])->toHaveKeys(['reparto', 'temas']);
+
+    // The agent hands over a conversation: n8n assigns it and the lead shows it.
+    n8nMessage('111', '595991837183', 'human', 'Quiero hablar con alguien');
+    $to = json_decode($owner->scalar("SELECT modulos.derivar_a('111', '595991837183', 'Consulta de precios')"), true);
+    expect($to['vendedor']['nombre'])->toBe('Ana')->and($to['email'])->toBe('ana@ejemplo.com');
+
+    $this->get(route('leads.index'));
+    $lead = Lead::on(TenantContext::ADMIN_CONNECTION)->where('telefono', '595991837183')->firstOrFail();
+    $this->get(route('leads.show', $lead))->assertInertia(fn ($page) => $page->where('seller.name', 'Ana'));
+
+    // Deleting cleans up what pointed at it.
+    $this->delete(route('sellers.destroy', $beto))->assertSessionHasNoErrors();
+    expect(json_decode($owner->table('modulos.reglas_reparto')->value('vendedores')))->toBe([]);
+    $this->delete(route('topics.destroy', 'reclamos'))->assertSessionHasNoErrors();
+    expect($owner->table('modulos.reglas_reparto')->count())->toBe(0);
+
+    $other = Tenant::factory()->create();
+    turnOn($other, 'reparto');
+    $this->actingAs(tenantUser($other))->put(route('sellers.update', $ana), $seller)->assertNotFound();
+    $this->get(route('sellers.index'))->assertInertia(fn ($page) => $page->where('sellers', []));
+});
+
+it('accepts an optional text setting left empty', function () {
+    $payload = ['modules' => ['reparto' => ['active' => '1', 'config' => ['conserva_dias' => '30', 'plantilla' => '', 'idioma' => 'es']]]];
+    foreach (DB::connection('pgsql_owner')->table('modulos.catalogo_modulos')->where('disponible', true)->where('clave', '!=', 'reparto')->get() as $module) {
+        $payload['modules'][$module->clave] = ['active' => '0', 'config' => array_column(json_decode($module->campos, true), 'defecto', 'clave')];
+    }
+
+    $this->actingAs(superadmin())->put(route('admin.tenants.modules.update', $this->tenant), $payload)->assertSessionHasNoErrors();
+
+    expect(json_decode(DB::connection('pgsql_owner')->table('modulos.modulos_activos')->where('modulo', 'reparto')->value('config'), true))
+        ->toBe(['idioma' => 'es', 'plantilla' => '', 'conserva_dias' => 30]);
+});

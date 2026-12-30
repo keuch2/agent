@@ -3,6 +3,7 @@ import {
     Bot,
     Building2,
     ClipboardList,
+    Contact,
     LayoutGrid,
     ListChecks,
     Mail,
@@ -10,6 +11,7 @@ import {
     MessageSquareText,
     Package,
     ShoppingCart,
+    Tags,
     Send,
     Users,
     UsersRound,
@@ -40,6 +42,8 @@ import { index as catalogIndex } from '@/routes/catalog';
 import { index as leadFieldsIndex } from '@/routes/lead-fields';
 import { index as leadsIndex } from '@/routes/leads';
 import { index as ordersIndex } from '@/routes/orders';
+import { index as sellersIndex } from '@/routes/sellers';
+import { index as topicsIndex } from '@/routes/topics';
 import { index as usersIndex } from '@/routes/users';
 import type { Auth, NavItem } from '@/types';
 
@@ -99,6 +103,18 @@ function navigation(auth: Auth): {
             href: leadFieldsIndex(),
             icon: ClipboardList,
         });
+    }
+
+    if (auth.can.manageSellers) {
+        items.push({
+            title: 'Vendedores',
+            href: sellersIndex(),
+            icon: Contact,
+        });
+    }
+
+    if (auth.can.manageTopics) {
+        items.push({ title: 'Temas', href: topicsIndex(), icon: Tags });
     }
 
     if (auth.can.manageUsers) {

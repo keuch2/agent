@@ -61,6 +61,7 @@ type Props = {
         } | null;
     } | null;
     orders: { label: string; rows: Order[] } | null;
+    seller: { name: string; since: string } | null;
     events: Event[];
 };
 
@@ -109,6 +110,7 @@ export default function LeadShow({
     messages,
     profile,
     orders,
+    seller,
     events,
 }: Props) {
     const title = lead.display_name ?? lead.phone;
@@ -361,6 +363,12 @@ export default function LeadShow({
                                 value={formatDateTime(lead.last_message_at)}
                             />
                             <Fact label="Mensajes" value={lead.message_count} />
+                            {seller && (
+                                <Fact
+                                    label="Vendedor asignado"
+                                    value={`${seller.name}, desde el ${formatDateTime(seller.since)}`}
+                                />
+                            )}
                             <Fact
                                 label="Derivado al equipo"
                                 value={lead.handed_over ? 'Sí' : 'No'}

@@ -14,7 +14,9 @@ use App\Http\Controllers\Portal\LeadStageController;
 use App\Http\Controllers\Portal\OrderController;
 use App\Http\Controllers\Portal\ProductController;
 use App\Http\Controllers\Portal\ProfileFieldController;
+use App\Http\Controllers\Portal\SellerController;
 use App\Http\Controllers\Portal\TemplateController;
+use App\Http\Controllers\Portal\TopicController;
 use App\Http\Controllers\Tenant\UserController;
 use Illuminate\Support\Facades\Route;
 
@@ -67,6 +69,17 @@ Route::middleware(['auth', 'tenant'])->group(function () {
     Route::post('catalog/{product}', [ProductController::class, 'update'])->whereNumber('product')->name('catalog.update');   // POST: carries files
     Route::delete('catalog/{product}', [ProductController::class, 'destroy'])->whereNumber('product')->name('catalog.destroy');
     Route::get('orders', [OrderController::class, 'index'])->name('orders.index');
+    Route::get('sellers', [SellerController::class, 'index'])->name('sellers.index');
+    Route::post('sellers', [SellerController::class, 'store'])->name('sellers.store');
+    Route::put('sellers/{seller}', [SellerController::class, 'update'])->whereNumber('seller')->name('sellers.update');
+    Route::delete('sellers/{seller}', [SellerController::class, 'destroy'])->whereNumber('seller')->name('sellers.destroy');
+    Route::post('routing-rules', [SellerController::class, 'storeRule'])->name('routing-rules.store');
+    Route::put('routing-rules/{rule}', [SellerController::class, 'updateRule'])->whereNumber('rule')->name('routing-rules.update');
+    Route::delete('routing-rules/{rule}', [SellerController::class, 'destroyRule'])->whereNumber('rule')->name('routing-rules.destroy');
+    Route::get('topics', [TopicController::class, 'index'])->name('topics.index');
+    Route::post('topics', [TopicController::class, 'store'])->name('topics.store');
+    Route::put('topics/{topic}', [TopicController::class, 'update'])->where('topic', '[a-z][a-z0-9_]*')->name('topics.update');
+    Route::delete('topics/{topic}', [TopicController::class, 'destroy'])->where('topic', '[a-z][a-z0-9_]*')->name('topics.destroy');
     Route::get('lead-fields', [ProfileFieldController::class, 'index'])->name('lead-fields.index');
     Route::post('lead-fields', [ProfileFieldController::class, 'store'])->name('lead-fields.store');
     Route::put('lead-fields/{field}', [ProfileFieldController::class, 'update'])->where('field', '[a-z][a-z0-9_]*')->name('lead-fields.update');
