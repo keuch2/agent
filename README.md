@@ -2,7 +2,7 @@
 
 Portal web donde los clientes de Mister Co. ven lo que hacen sus agentes de WhatsApp: estadísticas, leads (ficha de cada contacto con su embudo de ventas y el historial de conversaciones) y acciones (derivaciones a una persona y avisos al equipo). El superadministrador crea las empresas y sus usuarios, registra los agentes y decide qué ve cada usuario.
 
-Los agentes **no** corren acá: se construyen y operan en n8n (https://agentic.codexpy.com, proyecto `var/www/n8n`). Este portal solo **lee** la base `agentes` de n8n con un rol de solo lectura.
+Los agentes **no** corren acá: se construyen y operan en n8n (https://agentic.codexpy.com, proyecto `var/www/agentic`). Este portal solo **lee** la base `agentes` de n8n con un rol de solo lectura.
 
 Laravel 13 · PHP 8.4 · React + TypeScript (Inertia) · PostgreSQL 16 · Redis.
 
@@ -21,7 +21,7 @@ Portal (este proyecto) ──lee────────────────
 - **Derivaciones**: salen de la marca `##DERIVAR## <resumen>` que el agente escribe al final de su respuesta y la memoria de n8n guarda. Si se cambia esa marca en la plantilla de n8n, hay que cambiar `AgentData::HANDOVER_MARKER`.
 - **Eventos** (demora de respuesta, avisos por email y WhatsApp con su resultado, mensajes durante la pausa, mensajes que no son texto) y **contactos** (nombre de perfil) los registran los nodos `Registrar …` de la plantilla de n8n (`bin/parche-eventos.py` en el proyecto n8n).
 - **Créditos de IA**: cada empresa puede tener un cupo mensual ("Créditos de IA por mes" en `/admin/tenants`; vacío = sin límite; 1 crédito = US$0,01 de costo real de Claude; se renueva el día 1 en la zona horaria de la empresa). El portal lo copia a `cupos_credito` (una fila por Phone Number ID) con `SyncCreditQuota` al guardar la empresa o los números de un agente; es la **única tabla de n8n donde escribe**. El consumo lo calcula n8n en `consumos` (workflow "Consumo de IA"); el dashboard muestra consumidos / disponibles del mes, y al agotarse el agente deriva todo a una persona. Para reescribir todos los cupos: `php artisan agents:sync-credit-quotas`.
-- El esquema de la base `agentes` vive en `var/www/n8n/deploy/agentes-schema.sql`; `tests/Fixtures/agentes-schema.sql` es una copia para los tests: mantenerlas iguales.
+- El esquema de la base `agentes` vive en `var/www/agentic/deploy/agentes-schema.sql`; `tests/Fixtures/agentes-schema.sql` es una copia para los tests: mantenerlas iguales.
 
 ## Desarrollo local (Homebrew)
 

@@ -2,7 +2,7 @@
 
 /*
  * Acceptance of the modules against the database of an n8n test run
- * (var/www/n8n/pruebas/aceptacion.py), where three companies were just served:
+ * (var/www/agentic/pruebas/aceptacion.py), where three companies were just served:
  * A without modules, B (wholesale, every module, 300 new contacts) and C
  * (services). The portal reads that database as it would read production.
  *
