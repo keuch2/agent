@@ -3,6 +3,7 @@
 use App\Domain\Agents\Models\Agent;
 use App\Domain\Agents\Models\AgentAssignment;
 use App\Domain\Agents\Models\AgentPhoneNumber;
+use App\Domain\Modules\ModuleStore;
 use App\Domain\Tenancy\Models\Tenant;
 use App\Domain\Tenancy\TenantContext;
 
@@ -76,4 +77,48 @@ it('lists agents with their last activity and the unregistered numbers', functio
 
 it('forbids the agents panel to tenant users', function () {
     $this->actingAs(tenantUser())->get(route('admin.agents.index'))->assertForbidden();
+});
+
+it('registers an agent that has no WhatsApp number yet', function () {
+    $tenant = Tenant::factory()->create();
+
+    $this->actingAs(superadmin())
+        ->post(route('admin.agents.store'), [
+            'tenant_id' => $tenant->id,
+            'name' => 'Agente nuevo',
+            'workflow_id' => 'AgenteNuevo00001',
+            'status' => 'active',
+            'phone_numbers' => [['phone_number_id' => '', 'display_phone' => '']],
+        ])
+        ->assertSessionHasNoErrors()
+        ->assertRedirect();
+
+    $agent = Agent::on(TenantContext::ADMIN_CONNECTION)->where('workflow_id', 'AgenteNuevo00001')->sole();
+
+    expect(AgentPhoneNumber::on(TenantContext::ADMIN_CONNECTION)->where('agent_id', $agent->id)->count())->toBe(0);
+
+    // Listed without the "silent" warning, and its screens open.
+    $this->get(route('admin.agents.index'))
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page->where('agents.0.phone_numbers', [])->where('agents.0.silent', false));
+    $this->get(route('admin.agents.edit', $agent))->assertOk();
+    $this->get(route('admin.agents.business.edit', $agent))->assertOk();
+
+    // The company sees its portal with an agent that has nothing to show yet.
+    $admin = tenantUser($tenant);
+    $this->actingAs($admin)->get(route('dashboard'))->assertOk();
+    $this->actingAs($admin)->get(route('leads.index'))->assertOk();
+});
+
+it('tells where each agent is configured', function () {
+    $tenant = Tenant::factory()->create();
+    $own = agentFor($tenant, '111');
+    $shared = Agent::factory()->for($tenant)->withNumber('222')->create(['workflow_id' => ModuleStore::SHARED_WORKFLOW]);
+
+    $this->actingAs(superadmin())
+        ->get(route('admin.agents.edit', $own))
+        ->assertInertia(fn ($page) => $page->where('shared', false)->where('n8nUrl', 'https://agentic.codexpy.com/workflow/'.$own->workflow_id));
+
+    $this->get(route('admin.agents.edit', $shared))
+        ->assertInertia(fn ($page) => $page->where('shared', true));
 });

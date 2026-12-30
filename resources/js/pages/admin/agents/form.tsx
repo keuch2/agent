@@ -1,5 +1,5 @@
 import { Form, Head, Link } from '@inertiajs/react';
-import { Plus, Store, Trash2 } from 'lucide-react';
+import { ExternalLink, Plus, Puzzle, Store, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import AgentController from '@/actions/App/Http/Controllers/Admin/AgentController';
 import Heading from '@/components/heading';
@@ -11,6 +11,7 @@ import { Label } from '@/components/ui/label';
 import { Separator } from '@/components/ui/separator';
 import { index } from '@/routes/admin/agents';
 import { edit as editBusiness } from '@/routes/admin/agents/business';
+import { edit as editModules } from '@/routes/admin/tenants/modules';
 import type { Option } from '@/types';
 
 type PhoneNumber = { phone_number_id: string; display_phone: string | null };
@@ -33,9 +34,17 @@ type Props = {
     };
     tenants: { id: number; name: string }[];
     statuses: Option[];
+    shared?: boolean;
+    n8nUrl?: string;
 };
 
-export default function AgentForm({ agent, tenants, statuses }: Props) {
+export default function AgentForm({
+    agent,
+    tenants,
+    statuses,
+    shared = false,
+    n8nUrl,
+}: Props) {
     const editing = agent !== undefined;
     const action = editing
         ? AgentController.update.form(agent.id)
@@ -126,8 +135,8 @@ export default function AgentForm({ agent, tenants, statuses }: Props) {
                             <Separator />
                             <Heading
                                 variant="small"
-                                title="Números de WhatsApp"
-                                description="Phone Number ID de Meta (nodo WhatsApp Trigger o WhatsApp Manager). Al pasar del número de prueba al definitivo, agregá el nuevo y dejá el anterior para conservar el historial."
+                                title="Números de WhatsApp (opcional)"
+                                description="Phone Number ID de Meta (nodo WhatsApp Trigger o WhatsApp Manager). Podés registrar el agente sin número y cargarlo después: hasta entonces la empresa no ve conversaciones de este agente. Al pasar del número de prueba al definitivo, agregá el nuevo y dejá el anterior para conservar el historial."
                             />
                             <div className="space-y-3">
                                 {numbers.map((number, i) => (
@@ -247,14 +256,53 @@ export default function AgentForm({ agent, tenants, statuses }: Props) {
                                         ? 'Guardar cambios'
                                         : 'Registrar agente'}
                                 </Button>
-                                {editing && (
-                                    <Button variant="outline" asChild>
-                                        <Link href={editBusiness(agent.id)}>
-                                            <Store /> Datos del negocio
-                                        </Link>
-                                    </Button>
-                                )}
                             </div>
+
+                            {editing && (
+                                <>
+                                    <Separator />
+                                    <Heading
+                                        variant="small"
+                                        title="Cómo se configura este agente"
+                                        description={
+                                            shared
+                                                ? 'Usa el agente común: lo que sabe del negocio y a quién deriva se edita acá, en Datos del negocio, y rige desde el próximo mensaje.'
+                                                : 'Tiene su propio workflow en n8n. Qué sabe del negocio, a quién deriva, sus mensajes de pausa y de seguimiento y sus instrucciones se cambian ahí, en los nodos «Datos del cliente» y «Agente», y después hay que publicarlo.'
+                                        }
+                                    />
+                                    <div className="flex flex-wrap gap-2">
+                                        {!shared && n8nUrl && (
+                                            <Button variant="outline" asChild>
+                                                <a
+                                                    href={n8nUrl}
+                                                    target="_blank"
+                                                    rel="noreferrer"
+                                                >
+                                                    <ExternalLink /> Abrir en
+                                                    n8n
+                                                </a>
+                                            </Button>
+                                        )}
+                                        <Button variant="outline" asChild>
+                                            <Link href={editBusiness(agent.id)}>
+                                                <Store />{' '}
+                                                {shared
+                                                    ? 'Datos del negocio'
+                                                    : 'Instrucciones propias'}
+                                            </Link>
+                                        </Button>
+                                        <Button variant="outline" asChild>
+                                            <Link
+                                                href={editModules(
+                                                    agent.tenant_id,
+                                                )}
+                                            >
+                                                <Puzzle /> Módulos de la empresa
+                                            </Link>
+                                        </Button>
+                                    </div>
+                                </>
+                            )}
                         </>
                     )}
                 </Form>

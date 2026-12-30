@@ -40,6 +40,11 @@ return [
         'graph_version' => env('META_GRAPH_VERSION', 'v23.0'),
     ],
 
+    // The n8n editor, where each agent with its own workflow is configured. Only used to link to it.
+    'n8n' => [
+        'url' => env('N8N_URL', 'https://agentic.codexpy.com'),
+    ],
+
     // Sentiment of the replies to a broadcast. Without a key they stay unclassified.
     'anthropic' => [
         'key' => env('ANTHROPIC_API_KEY'),

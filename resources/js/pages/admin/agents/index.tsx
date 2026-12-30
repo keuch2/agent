@@ -1,5 +1,5 @@
 import { Head, Link } from '@inertiajs/react';
-import { AlertTriangle, Bot, Plus } from 'lucide-react';
+import { AlertTriangle, Bot, Plus, Settings2 } from 'lucide-react';
 import Heading from '@/components/heading';
 import { EmptyState } from '@/components/portal/empty-state';
 import { Badge } from '@/components/ui/badge';
@@ -71,7 +71,7 @@ export default function AgentsIndex({
                     <EmptyState
                         icon={Bot}
                         title="Todavía no hay agentes registrados"
-                        description="Creá el agente en n8n y registralo acá con el ID del workflow y su Phone Number ID de Meta."
+                        description="Creá el agente en n8n y registralo acá con el ID del workflow. El Phone Number ID de Meta se puede cargar después."
                     />
                 ) : (
                     <div className="overflow-x-auto rounded-xl border">
@@ -92,6 +92,11 @@ export default function AgentsIndex({
                                     </th>
                                     <th className="px-4 py-3 font-medium">
                                         Último mensaje
+                                    </th>
+                                    <th className="px-4 py-3">
+                                        <span className="sr-only">
+                                            Acciones
+                                        </span>
                                     </th>
                                 </tr>
                             </thead>
@@ -116,8 +121,11 @@ export default function AgentsIndex({
                                             {agent.tenant}
                                         </td>
                                         <td className="px-4 py-3 tabular-nums">
-                                            {agent.phone_numbers.join(', ') ||
-                                                '—'}
+                                            {agent.phone_numbers.join(', ') || (
+                                                <span className="text-muted-foreground">
+                                                    Sin número
+                                                </span>
+                                            )}
                                         </td>
                                         <td className="px-4 py-3">
                                             <Badge
@@ -151,6 +159,17 @@ export default function AgentsIndex({
                                                     avisos fallidos en 24 h
                                                 </p>
                                             )}
+                                        </td>
+                                        <td className="px-4 py-3 text-right">
+                                            <Button
+                                                variant="outline"
+                                                size="sm"
+                                                asChild
+                                            >
+                                                <Link href={edit(agent.id)}>
+                                                    <Settings2 /> Configurar
+                                                </Link>
+                                            </Button>
                                         </td>
                                     </tr>
                                 ))}

@@ -51,7 +51,9 @@ class AgentController extends Controller
                     'phone_numbers' => $agent->phoneNumbers->map(fn (AgentPhoneNumber $n) => $n->display_phone ?? $n->phone_number_id)->values(),
                     'last_message' => $last,
                     'failed_alerts_24h' => $failed,
+                    // Without a number there is nothing to hear from yet.
                     'silent' => $agent->status === AgentStatus::Active
+                        && $agent->phoneNumberIds() !== []
                         && ($last === null || now()->diffInHours($last) >= self::SILENCE_HOURS),
                 ];
             }),
@@ -93,6 +95,9 @@ class AgentController extends Controller
                 'status' => $agent->status->value,
                 'phone_numbers' => $agent->phoneNumbers->map(fn (AgentPhoneNumber $n) => $n->only(['phone_number_id', 'display_phone']))->values(),
             ],
+            // Where its behaviour is edited: the shared agent here, any other in its n8n workflow.
+            'shared' => $agent->workflow_id === ModuleStore::SHARED_WORKFLOW,
+            'n8nUrl' => rtrim((string) config('services.n8n.url'), '/').'/workflow/'.$agent->workflow_id,
         ]);
     }
 
