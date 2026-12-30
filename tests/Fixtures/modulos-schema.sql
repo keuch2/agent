@@ -39,7 +39,7 @@ CREATE INDEX IF NOT EXISTS numeros_empresa_idx ON modulos.numeros (empresa_id);
 
 -- Modulos que existen. "requiere": lista de grupos; de cada grupo tiene que
 -- cumplirse al menos uno (otro modulo, o "dato:x"). "campos": lo que se puede
--- configurar, para que el portal arme el formulario.
+-- configurar, para que el portal arme el formulario ("tipo": entero o texto).
 CREATE TABLE IF NOT EXISTS modulos.catalogo_modulos (
     clave       text    PRIMARY KEY,
     nombre      text    NOT NULL,
@@ -53,7 +53,10 @@ CREATE TABLE IF NOT EXISTS modulos.catalogo_modulos (
 INSERT INTO modulos.catalogo_modulos (clave, nombre, descripcion, orden, requiere, campos, disponible) VALUES
 ('mensajes_seguidos', 'Mensajes seguidos', 'Junta los mensajes que una persona manda uno atrás del otro y responde una sola vez.', 10, '[]',
  '[{"clave":"segundos_espera","etiqueta":"Segundos de espera después del último mensaje","tipo":"entero","defecto":8,"min":1,"max":30},
-   {"clave":"segundos_maximo","etiqueta":"Espera máxima si la persona sigue escribiendo","tipo":"entero","defecto":30,"min":5,"max":60}]', true)
+   {"clave":"segundos_maximo","etiqueta":"Espera máxima si la persona sigue escribiendo","tipo":"entero","defecto":30,"min":5,"max":60}]', true),
+('audios', 'Audios', 'Transcribe los audios que manda la persona y los atiende como texto. Si un audio no se puede escuchar, le pide que escriba.', 20, '[]',
+ '[{"clave":"minutos_maximo","etiqueta":"Duración máxima de un audio, en minutos","tipo":"entero","defecto":5,"min":1,"max":30},
+   {"clave":"mensaje_no_entendido","etiqueta":"Mensaje cuando no se puede escuchar el audio","tipo":"texto","defecto":"No pude escuchar tu audio. ¿Me lo escribís, por favor?","max":300}]', true)
 ON CONFLICT (clave) DO UPDATE SET nombre = EXCLUDED.nombre, descripcion = EXCLUDED.descripcion, orden = EXCLUDED.orden,
     requiere = EXCLUDED.requiere, campos = EXCLUDED.campos, disponible = EXCLUDED.disponible;
 
@@ -85,8 +88,10 @@ CREATE TABLE IF NOT EXISTS modulos.mensajes (
     estado          text        NOT NULL DEFAULT 'pendiente',
     turno           uuid,
     creado          timestamptz NOT NULL DEFAULT now(),
+    medio           text,                            -- ID del archivo en Meta, si el mensaje trae uno (audio)
     UNIQUE (phone_number_id, wamid)
 );
+ALTER TABLE modulos.mensajes ADD COLUMN IF NOT EXISTS medio text;
 CREATE INDEX IF NOT EXISTS mensajes_contacto_idx ON modulos.mensajes (phone_number_id, telefono, id);
 CREATE INDEX IF NOT EXISTS mensajes_turno_idx ON modulos.mensajes (turno);
 
@@ -148,18 +153,19 @@ LANGUAGE sql STABLE AS $$
 $$;
 
 -- Anota un mensaje. false = ya estaba (Meta repitio el aviso): no hacer nada.
-CREATE OR REPLACE FUNCTION modulos.recibir(p_numero text, p_telefono text, p_wamid text, p_tipo text, p_texto text) RETURNS boolean
+DROP FUNCTION IF EXISTS modulos.recibir(text, text, text, text, text);
+CREATE OR REPLACE FUNCTION modulos.recibir(p_numero text, p_telefono text, p_wamid text, p_tipo text, p_texto text, p_medio text DEFAULT NULL) RETURNS boolean
 LANGUAGE sql AS $$
     WITH nuevo AS (
-        INSERT INTO modulos.mensajes (phone_number_id, wamid, empresa_id, telefono, tipo, texto)
-        SELECT n.phone_number_id, p_wamid, n.empresa_id, p_telefono, p_tipo, coalesce(p_texto, '')
+        INSERT INTO modulos.mensajes (phone_number_id, wamid, empresa_id, telefono, tipo, texto, medio)
+        SELECT n.phone_number_id, p_wamid, n.empresa_id, p_telefono, p_tipo, coalesce(p_texto, ''), nullif(p_medio, '')
         FROM modulos.numeros n WHERE n.phone_number_id = p_numero
         ON CONFLICT (phone_number_id, wamid) DO NOTHING RETURNING 1)
     SELECT EXISTS (SELECT 1 FROM nuevo)
 $$;
 
 -- Pide atender la conversacion con todo lo pendiente.
---   {"estado":"mio", turno, texto, tipo, otros}   atenderla
+--   {"estado":"mio", turno, texto, tipo, otros, partes}   atenderla ("partes": cada mensaje, en orden)
 --   {"estado":"ocupado"}                          hay una respuesta en curso: volver a pedir
 --   {"estado":"otro"}                             la atiende la ejecucion de otro mensaje
 CREATE OR REPLACE FUNCTION modulos.tomar_turno(p_numero text, p_telefono text, p_wamid text, p_maximo integer) RETURNS jsonb
@@ -171,6 +177,7 @@ DECLARE
     v_texto text;
     v_tipo text;
     v_otros jsonb;
+    v_partes jsonb;
 BEGIN
     PERFORM pg_advisory_xact_lock(hashtextextended(p_numero || ':' || p_telefono, 7301));
     UPDATE modulos.mensajes SET estado = 'vencido'
@@ -194,12 +201,13 @@ BEGIN
 
     WITH tomados AS (
         UPDATE modulos.mensajes SET estado = 'en_proceso', turno = v_turno
-        WHERE phone_number_id = p_numero AND telefono = p_telefono AND estado = 'pendiente' RETURNING id, tipo, texto)
+        WHERE phone_number_id = p_numero AND telefono = p_telefono AND estado = 'pendiente' RETURNING id, tipo, texto, medio)
     SELECT string_agg(texto, E'\n' ORDER BY id) FILTER (WHERE tipo = 'text'),
            CASE WHEN bool_or(tipo = 'text') THEN 'text' ELSE (array_agg(tipo ORDER BY id DESC))[1] END,
-           coalesce(jsonb_agg(tipo ORDER BY id) FILTER (WHERE tipo <> 'text'), '[]')
-    INTO v_texto, v_tipo, v_otros FROM tomados;
-    RETURN jsonb_build_object('estado', 'mio', 'turno', v_turno, 'texto', coalesce(v_texto, ''), 'tipo', v_tipo, 'otros', v_otros);
+           coalesce(jsonb_agg(tipo ORDER BY id) FILTER (WHERE tipo <> 'text'), '[]'),
+           jsonb_agg(jsonb_build_object('id', id, 'tipo', tipo, 'texto', texto, 'medio', medio) ORDER BY id)
+    INTO v_texto, v_tipo, v_otros, v_partes FROM tomados;
+    RETURN jsonb_build_object('estado', 'mio', 'turno', v_turno, 'texto', coalesce(v_texto, ''), 'tipo', v_tipo, 'otros', v_otros, 'partes', v_partes);
 END $$;
 
 CREATE OR REPLACE FUNCTION modulos.marcar_salida(p_turno uuid) RETURNS void
@@ -224,6 +232,38 @@ BEGIN
     PERFORM modulos.cerrar_turno(p_turno, CASE WHEN v_clasico THEN 'clasico' ELSE 'fallido' END);
     RETURN v_clasico;
 END $$;
+
+-- ------------------------------------------------------------------- audios
+
+-- ¿Se puede gastar en esta conversacion antes de llegar al agente (transcribir
+-- un audio)? No, si la atiende una persona o si la empresa agoto sus creditos:
+-- las mismas reglas de "Consultar pausa" y "Consultar créditos".
+CREATE OR REPLACE FUNCTION modulos.puede_gastar(p_numero text, p_telefono text) RETURNS boolean
+LANGUAGE sql STABLE AS $$
+    SELECT NOT EXISTS (SELECT 1 FROM public.pausas WHERE phone_number_id = p_numero AND telefono = p_telefono AND hasta > now())
+       AND NOT EXISTS (
+           SELECT 1 FROM public.cupos_credito c
+           WHERE c.phone_number_id = p_numero AND c.creditos_mes <= coalesce((
+               SELECT sum(k.creditos) FROM public.consumos k
+               WHERE k.phone_number_id IN (SELECT phone_number_id FROM public.cupos_credito WHERE cupo = c.cupo)
+                 AND k.creado >= date_trunc('month', now() AT TIME ZONE c.zona) AT TIME ZONE c.zona), 0))
+$$;
+
+-- Guarda lo transcripto y deja un evento por audio: "audio_transcrito" o
+-- "audio_fallido". p_resultados: [{"id", "texto", "error", "segundos", "modelo"}].
+CREATE OR REPLACE FUNCTION modulos.audios_resultado(p_numero text, p_workflow text, p_resultados jsonb) RETURNS void
+LANGUAGE sql AS $$
+    WITH r AS (
+        SELECT (x->>'id')::bigint AS id, coalesce(x->>'texto', '') AS texto, x - 'id' - 'texto' AS datos
+        FROM jsonb_array_elements(p_resultados) x WHERE x->>'id' ~ '^\d+$'),
+    guardados AS (
+        UPDATE modulos.mensajes m SET texto = r.texto FROM r
+        WHERE m.id = r.id AND m.phone_number_id = p_numero AND m.tipo = 'audio' AND r.texto <> '')
+    INSERT INTO public.eventos (workflow_id, phone_number_id, telefono, tipo, datos)
+    SELECT coalesce(p_workflow, ''), m.phone_number_id, m.telefono,
+           CASE WHEN r.texto <> '' THEN 'audio_transcrito' ELSE 'audio_fallido' END, jsonb_strip_nulls(r.datos)
+    FROM r JOIN modulos.mensajes m ON m.id = r.id AND m.phone_number_id = p_numero AND m.tipo = 'audio'
+$$;
 
 -- ----------------------------------------------------------------- permisos
 

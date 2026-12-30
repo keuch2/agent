@@ -53,12 +53,13 @@ abstract class TestCase extends BaseTestCase
         }
 
         // The runtime role stands in for portal_modulos: also subject to RLS.
-        if (DB::connection('pgsql_owner')->scalar("SELECT to_regclass('modulos.empresas')") === null) {
-            DB::connection('pgsql_owner')->unprepared(str_replace(
-                'portal_modulos',
-                (string) config('database.connections.pgsql.username'),
-                (string) file_get_contents(__DIR__.'/Fixtures/modulos-schema.sql'),
-            ));
+        // The schema only adds, so it is applied again whenever the copy changes.
+        $schema = (string) file_get_contents(__DIR__.'/Fixtures/modulos-schema.sql');
+        $version = md5($schema);
+
+        if (DB::connection('pgsql_owner')->scalar("SELECT obj_description(to_regnamespace('modulos'), 'pg_namespace')") !== $version) {
+            DB::connection('pgsql_owner')->unprepared(str_replace('portal_modulos', (string) config('database.connections.pgsql.username'), $schema));
+            DB::connection('pgsql_owner')->statement("COMMENT ON SCHEMA modulos IS '{$version}'");
         }
     }
 

@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { cn } from '@/lib/utils';
 import { index } from '@/routes/admin/tenants';
 
 type Module = {
@@ -23,7 +24,7 @@ type Module = {
         max?: number;
     }[];
     active: boolean;
-    config: Record<string, number>;
+    config: Record<string, number | string>;
     missing: string[] | null;
 };
 
@@ -79,18 +80,38 @@ function ModuleFields({
                     const id = `${module.key}-${field.clave}`;
 
                     return (
-                        <div key={id} className="grid content-between gap-2">
+                        <div
+                            key={id}
+                            className={cn(
+                                'grid content-between gap-2',
+                                field.tipo === 'texto' && 'sm:col-span-2',
+                            )}
+                        >
                             <Label htmlFor={id}>{field.etiqueta}</Label>
                             <div className="grid gap-2">
-                                <Input
-                                    id={id}
-                                    name={`${name}[config][${field.clave}]`}
-                                    type="number"
-                                    min={active ? field.min : undefined}
-                                    max={active ? field.max : undefined}
-                                    required={active}
-                                    defaultValue={module.config[field.clave]}
-                                />
+                                {field.tipo === 'texto' ? (
+                                    <Input
+                                        id={id}
+                                        name={`${name}[config][${field.clave}]`}
+                                        maxLength={field.max}
+                                        required={active}
+                                        defaultValue={
+                                            module.config[field.clave]
+                                        }
+                                    />
+                                ) : (
+                                    <Input
+                                        id={id}
+                                        name={`${name}[config][${field.clave}]`}
+                                        type="number"
+                                        min={active ? field.min : undefined}
+                                        max={active ? field.max : undefined}
+                                        required={active}
+                                        defaultValue={
+                                            module.config[field.clave]
+                                        }
+                                    />
+                                )}
                                 <InputError
                                     message={
                                         errors[

@@ -4,6 +4,7 @@ import {
     CircleAlert,
     Mail,
     Megaphone,
+    Mic,
     PauseCircle,
     UserRoundCheck,
 } from 'lucide-react';
@@ -65,6 +66,52 @@ function EventNote({ event }: { event: Event }) {
                 <span className="tabular-nums">{formatTime(event.at)}</span>
             </span>
         </div>
+    );
+}
+
+/** Mark the agent puts on each line that was an audio (n8n, module Audios). */
+const AUDIO_MARK = '[audio] ';
+
+/** What the agent was told about messages it could not read (n8n, modules). */
+const UNREAD_NOTE =
+    /\n\n\[La persona también mandó (\d+) mensaje\(s\) que no son texto[^\]]*\]$/;
+
+/**
+ * A contact's message. Audios arrive transcribed, one per line, and are shown
+ * with a microphone; the note about unreadable messages, as a footnote.
+ */
+function ContactText({ text }: { text: string }) {
+    const unread = text.match(UNREAD_NOTE);
+    const lines = (unread ? text.slice(0, unread.index) : text).split('\n');
+
+    return (
+        <>
+            <p className="break-words whitespace-pre-wrap">
+                {lines.map((line, i) => (
+                    <Fragment key={i}>
+                        {i > 0 && '\n'}
+                        {line.startsWith(AUDIO_MARK) ? (
+                            <>
+                                <Mic
+                                    className="mr-1 inline size-3.5 align-[-2px] text-muted-foreground"
+                                    aria-label="Audio transcrito:"
+                                />
+                                {line.slice(AUDIO_MARK.length)}
+                            </>
+                        ) : (
+                            line
+                        )}
+                    </Fragment>
+                ))}
+            </p>
+            {unread && (
+                <p className="mt-1 text-xs text-muted-foreground">
+                    {unread[1] === '1'
+                        ? 'También mandó un mensaje que no es texto.'
+                        : `También mandó ${unread[1]} mensajes que no son texto.`}
+                </p>
+            )}
+        </>
     );
 }
 
@@ -159,9 +206,15 @@ export function ConversationThread({
                                                     )}
                                                 </span>
                                             )}
-                                            <p className="break-words whitespace-pre-wrap">
-                                                {item.message.text}
-                                            </p>
+                                            {item.message.author === 'agent' ? (
+                                                <p className="break-words whitespace-pre-wrap">
+                                                    {item.message.text}
+                                                </p>
+                                            ) : (
+                                                <ContactText
+                                                    text={item.message.text}
+                                                />
+                                            )}
                                             <span className="mt-1 block text-right text-[11px] tabular-nums opacity-60">
                                                 {formatTime(item.message.at)}
                                             </span>

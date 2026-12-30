@@ -12,7 +12,10 @@ beforeEach(fn () => DB::connection('pgsql_owner')->statement('TRUNCATE modulos.e
 /** @return array<string, mixed> */
 function modulesPayload(bool $active, int $wait = 8, int $max = 30): array
 {
-    return ['modules' => ['mensajes_seguidos' => ['active' => $active ? '1' : '0', 'config' => ['segundos_espera' => $wait, 'segundos_maximo' => $max]]]];
+    return ['modules' => [
+        'mensajes_seguidos' => ['active' => $active ? '1' : '0', 'config' => ['segundos_espera' => $wait, 'segundos_maximo' => $max]],
+        'audios' => ['active' => '0', 'config' => ['minutos_maximo' => 5, 'mensaje_no_entendido' => 'No pude escuchar tu audio. ¿Me lo escribís, por favor?']],
+    ]];
 }
 
 /** What the agent of a number gets from n8n's function. */
@@ -73,6 +76,26 @@ it('validates the limits each module declares', function (int $wait) {
         ->put(route('admin.tenants.modules.update', Tenant::factory()->create()), modulesPayload(true, $wait))
         ->assertSessionHasErrors('modules.mensajes_seguidos.config.segundos_espera');
 })->with([0, 31]);
+
+it('saves text settings as text and numbers as numbers', function () {
+    $tenant = Tenant::factory()->create();
+    agentFor($tenant, '111');
+    $payload = modulesPayload(false);
+    $payload['modules']['audios'] = ['active' => '1', 'config' => ['minutos_maximo' => '3', 'mensaje_no_entendido' => '  No le entendí, ¿me escribe?  ']];
+
+    $this->actingAs(superadmin())
+        ->get(route('admin.tenants.modules.edit', $tenant))
+        ->assertInertia(fn ($page) => $page->where('modules.1.key', 'audios')
+            ->where('modules.1.config.mensaje_no_entendido', 'No pude escuchar tu audio. ¿Me lo escribís, por favor?'));
+
+    $this->put(route('admin.tenants.modules.update', $tenant), $payload)->assertSessionHasNoErrors();
+
+    expect(agentModules('111')['modulos'])->toBe(['audios' => ['minutos_maximo' => 3, 'mensaje_no_entendido' => 'No le entendí, ¿me escribe?']]);
+
+    $payload['modules']['audios']['config']['mensaje_no_entendido'] = str_repeat('a', 301);
+    $this->put(route('admin.tenants.modules.update', $tenant), $payload)
+        ->assertSessionHasErrors('modules.audios.config.mensaje_no_entendido');
+});
 
 it('is only for the superadmin', function () {
     $tenant = Tenant::factory()->create();
@@ -139,7 +162,7 @@ it('warns when an active module lacks what it needs', function () {
         $this->actingAs(superadmin())->put(route('admin.tenants.modules.update', $tenant), $payload)->assertSessionHasNoErrors();
 
         $this->get(route('admin.tenants.modules.edit', $tenant))
-            ->assertInertia(fn ($page) => $page->where('modules.1.active', true)->where('modules.1.missing', ['Mensajes seguidos']));
+            ->assertInertia(fn ($page) => $page->where('modules.2.active', true)->where('modules.2.missing', ['Mensajes seguidos']));
     } finally {
         DB::connection('pgsql_owner')->table('modulos.modulos_activos')->where('modulo', 'prueba')->delete();
         DB::connection('pgsql_owner')->table('modulos.catalogo_modulos')->where('clave', 'prueba')->delete();

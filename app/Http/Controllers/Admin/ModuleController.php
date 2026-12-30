@@ -16,7 +16,8 @@ use Throwable;
 
 /**
  * Turns the optional modules of a tenant on and off (superadmin panel). The
- * form is built from the fields each module declares in the n8n database.
+ * form is built from the fields each module declares in the n8n database
+ * (`tipo`: `entero` or `texto`).
  */
 class ModuleController extends Controller
 {
@@ -55,7 +56,9 @@ class ModuleController extends Controller
 
             foreach ($module['fields'] as $field) {
                 $name = "modules.{$module['key']}.config.{$field['clave']}";
-                $rules[$name] = ['required', 'integer', 'between:'.($field['min'] ?? 0).','.($field['max'] ?? PHP_INT_MAX)];
+                $rules[$name] = $field['tipo'] === 'texto'
+                    ? ['required', 'string', 'max:'.($field['max'] ?? 1000)]
+                    : ['required', 'integer', 'between:'.($field['min'] ?? 0).','.($field['max'] ?? PHP_INT_MAX)];
                 $labels[$name] = mb_strtolower($field['etiqueta']);
             }
         }
@@ -64,10 +67,13 @@ class ModuleController extends Controller
         $new = [];
 
         foreach ($current as $module) {
-            $new[$module['key']] = [
-                'active' => (bool) $input[$module['key']]['active'],
-                'config' => array_map(intval(...), $input[$module['key']]['config'] ?? []),
-            ];
+            $config = $input[$module['key']]['config'] ?? [];
+
+            foreach ($module['fields'] as $field) {
+                $config[$field['clave']] = $field['tipo'] === 'texto' ? trim((string) $config[$field['clave']]) : (int) $config[$field['clave']];
+            }
+
+            $new[$module['key']] = ['active' => (bool) $input[$module['key']]['active'], 'config' => $config];
         }
 
         $old = array_map(fn (array $m): array => ['active' => $m['active'], 'config' => $m['config']], array_column($current, null, 'key'));
