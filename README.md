@@ -64,6 +64,7 @@ Usuarios demo (contraseña `password`): `superadmin@misterco.test`, `admin@demo.
 - Roles por empresa: **Administrador** (gestiona usuarios y ve todos los agentes de su empresa con todos los permisos) y **Lector** (solo los agentes asignados en `agent_user`, con permisos por agente: leads y conversaciones, editar leads, acciones, estadísticas, teléfonos completos y exportar).
 - **La base de n8n no tiene empresas ni RLS**: el único aislamiento al leerla es `AgentAccess`, que da los Phone Number ID que el usuario puede ver. Toda lectura de `AgentData` recibe esa lista; nunca consultar la conexión `agentes` sin ella.
 - El superadmin entra a una empresa en **modo soporte** (queda auditado); desde la ficha de la empresa, "Usuarios y accesos" lo lleva directo a sus usuarios.
+- **Guía de alta** (`/admin/guide`): la guía para sumar un cliente, con enlaces a n8n, Meta y el portal. El texto es `resources/guias/alta-de-cliente.md`, copia de `docs/alta-de-cliente.md` del proyecto de n8n: se edita allá y se vuelve a copiar (`tests/Feature/Admin/GuideTest.php` avisa si quedaron distintas).
 - Puede haber varios superadministradores: se crean en **Administradores** (`/admin/superadmins`), reciben un correo para definir su contraseña y cualquiera puede quitar a los demás, nunca a sí mismo. El portal no usa autenticación en dos pasos (se quitó el 2026-12-30).
 - Se auditan las vistas y cambios de leads, los cambios del embudo y las exportaciones (`audit_logs`).
 

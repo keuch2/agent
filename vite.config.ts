@@ -68,6 +68,8 @@ export default defineConfig({
             'composer.json',
             'resources/js/components/ui/*',
             'resources/views/mail/*',
+            // Copia de la guía del proyecto de n8n: tiene que quedar idéntica al original.
+            'resources/guias/**',
         ],
         sortTailwindcss: {
             functions: ['clsx', 'cn', 'cva'],

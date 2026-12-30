@@ -141,3 +141,56 @@
         @apply bg-background text-foreground;
     }
 }
+
+/* Documento que el panel muestra a partir de un archivo Markdown (pages/admin/guide.tsx). */
+@layer components {
+    .guia {
+        @apply text-sm leading-relaxed text-foreground;
+    }
+    .guia h2 {
+        @apply mt-10 mb-3 scroll-mt-20 border-b pb-2 text-xl font-semibold tracking-tight;
+    }
+    .guia h2:first-child {
+        @apply mt-0;
+    }
+    .guia h3 {
+        @apply mt-8 mb-2 scroll-mt-20 text-base font-semibold;
+    }
+    .guia p {
+        @apply my-3;
+    }
+    .guia ul {
+        @apply my-3 list-disc space-y-1.5 pl-6;
+    }
+    .guia ol {
+        @apply my-3 list-decimal space-y-1.5 pl-6;
+    }
+    .guia li > ul,
+    .guia li > ol {
+        @apply my-1.5;
+    }
+    .guia a {
+        @apply font-medium underline underline-offset-4;
+    }
+    .guia code {
+        @apply rounded bg-muted px-1 py-0.5 font-mono text-[0.85em] break-words;
+    }
+    .guia pre {
+        @apply my-4 overflow-x-auto rounded-lg border bg-muted p-3;
+    }
+    .guia pre code {
+        @apply bg-transparent p-0 break-normal;
+    }
+    .guia table {
+        @apply my-4 block w-full overflow-x-auto text-left;
+    }
+    .guia th {
+        @apply border-b bg-muted/50 px-3 py-2 font-medium;
+    }
+    .guia td {
+        @apply border-b px-3 py-2 align-top;
+    }
+    .guia strong {
+        @apply font-semibold;
+    }
+}

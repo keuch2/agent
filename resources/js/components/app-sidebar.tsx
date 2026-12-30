@@ -1,6 +1,7 @@
 import { Link, usePage } from '@inertiajs/react';
 import {
     AlarmClock,
+    BookOpen,
     Bot,
     Building2,
     ClipboardList,
@@ -38,6 +39,7 @@ import {
     index as broadcastsIndex,
 } from '@/routes/broadcasts';
 import { index as templatesIndex } from '@/routes/broadcasts/templates';
+import { guide as adminGuide } from '@/routes/admin';
 import { index as agentsIndex } from '@/routes/admin/agents';
 import { edit as mailSettings } from '@/routes/admin/settings/mail';
 import { index as superadminsIndex } from '@/routes/admin/superadmins';
@@ -72,6 +74,7 @@ function navigation(auth: Auth): {
                     icon: ShieldCheck,
                 },
                 { title: 'Correo', href: mailSettings(), icon: Mail },
+                { title: 'Guía de alta', href: adminGuide(), icon: BookOpen },
             ],
         };
     }

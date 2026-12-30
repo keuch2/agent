@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Admin\AgentBusinessController;
 use App\Http\Controllers\Admin\AgentController;
+use App\Http\Controllers\Admin\GuideController;
 use App\Http\Controllers\Admin\MailSettingsController;
 use App\Http\Controllers\Admin\ModuleController;
 use App\Http\Controllers\Admin\SuperadminController;
@@ -113,6 +114,7 @@ Route::middleware(['auth', 'superadmin'])->prefix('admin')->name('admin.')->grou
     Route::delete('support', [SupportModeController::class, 'destroy'])->name('support.destroy');
 
     Route::resource('superadmins', SuperadminController::class)->only(['index', 'store', 'update', 'destroy']);
+    Route::get('guide', GuideController::class)->name('guide');
 
     Route::get('settings/mail', [MailSettingsController::class, 'edit'])->name('settings.mail.edit');
     Route::put('settings/mail', [MailSettingsController::class, 'update'])->name('settings.mail.update');
