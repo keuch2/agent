@@ -204,6 +204,8 @@ it('shows the sales board with only the blocks of the modules the tenant has', f
 
     $this->get(route('dashboard'))->assertInertia(fn ($page) => $page
         ->where('board.new.total', 3)
+        ->has('board.new.by_day', 30)->where('board.new.by_day.29', ['date' => now($this->tenant->timezone)->toDateString(), 'count' => 2])
+        ->where('board.new.by_day', fn ($days) => collect($days)->sum('count') === 3)
         ->where('board.new.by_country', [['label' => 'Paraguay', 'count' => 2], ['label' => 'Argentina', 'count' => 1]])
         ->where('board.new.by_origin', [['label' => 'Escribió directo', 'count' => 3]])
         ->where('board.new.by_type', null)->where('board.sellers', null)

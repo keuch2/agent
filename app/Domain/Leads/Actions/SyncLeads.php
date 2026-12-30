@@ -23,6 +23,9 @@ final class SyncLeads
 {
     private const int CHUNK = 500;
 
+    /** Minutes read again on every sync, so a message written meanwhile is not missed. */
+    private const int OVERLAP_MINUTES = 2;
+
     public function __construct(
         private readonly AgentData $data,
         private readonly EnsureLeadStages $stages,
@@ -45,8 +48,14 @@ final class SyncLeads
             return;
         }
 
+        // Only what changed since the last time: n8n's clock when these agents were last read, a little
+        // earlier in case a message was still being written. An agent never read brings everything.
+        $now = $this->data->now();
+        $synced = $agents->map(fn (Agent $a) => $a->leads_synced_at);
+        $since = $synced->contains(null) ? null : $synced->min()?->subMinutes(self::OVERLAP_MINUTES);
+
         $contacts = [];
-        foreach ($this->data->contactSummaries(array_keys($agentByNumber)) as $row) {
+        foreach ($this->data->contactSummaries(array_map(strval(...), array_keys($agentByNumber)), $since) as $row) {
             $agent = $agentByNumber[$row['pid']];
             $key = $agent->id.':'.$row['telefono'];
             $current = $contacts[$key] ?? null;
@@ -72,18 +81,19 @@ final class SyncLeads
             ];
         }
 
-        if ($contacts === []) {
-            return;
+        if ($contacts !== []) {
+            $withContacts = $agents->filter(fn (Agent $a) => in_array($a->id, array_column($contacts, 'agent_id'), true))->values();
+            $entry = $this->stages->handle($withContacts);
+
+            foreach (array_chunk(array_values($contacts), self::CHUNK) as $chunk) {
+                $this->upsert($chunk, $entry);
+            }
         }
 
-        $withContacts = $agents->filter(fn (Agent $a) => in_array($a->id, array_column($contacts, 'agent_id'), true))->values();
-        $entry = $this->stages->handle($withContacts);
+        Agent::query()->whereKey($agents->map(fn (Agent $a) => $a->id)->all())->update(['leads_synced_at' => $now]);
+        $agents->each(fn (Agent $a) => $a->setAttribute('leads_synced_at', $now)->syncOriginalAttribute('leads_synced_at'));
 
-        foreach (array_chunk(array_values($contacts), self::CHUNK) as $chunk) {
-            $this->upsert($chunk, $entry);
-        }
-
-        $this->events->handle($withContacts);
+        $this->events->handle($agents->filter(fn (Agent $a) => $a->phoneNumberIds() !== [])->values());
     }
 
     /**

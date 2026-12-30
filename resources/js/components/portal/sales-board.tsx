@@ -3,9 +3,12 @@ import { formatNumber } from '@/lib/format';
 
 type Count = { label: string; count: number };
 
+type Day = { date: string; count: number };
+
 export type SalesBoardData = {
     new: {
         total: number;
+        by_day: { date: string; count: number }[];
         by_country: Count[];
         by_origin: Count[];
         by_type: { label: string; rows: Count[] } | null;
@@ -74,6 +77,51 @@ function Breakdown({ title, rows }: { title: string; rows: Count[] }) {
                     ))}
                 </ul>
             )}
+        </figure>
+    );
+}
+
+/** New contacts of each day of the period, as bars. */
+function NewPerDay({ days, total }: { days: Day[]; total: number }) {
+    const max = Math.max(1, ...days.map((day) => day.count));
+    const label = (date: string) =>
+        new Date(`${date}T12:00:00`).toLocaleDateString('es-PY', {
+            day: 'numeric',
+            month: 'numeric',
+        });
+
+    return (
+        <figure className="rounded-xl border bg-card p-4">
+            <figcaption className="mb-3 flex flex-wrap justify-between gap-2 text-sm font-medium">
+                Personas nuevas por día
+                <span className="font-normal text-muted-foreground">
+                    {formatNumber(total)} en el período · el día más alto,{' '}
+                    {formatNumber(max === 1 && total === 0 ? 0 : max)}
+                </span>
+            </figcaption>
+            <div
+                className="flex h-24 items-end gap-px"
+                role="img"
+                aria-label={`Personas nuevas por día: ${formatNumber(total)} en el período`}
+            >
+                {days.map((day) => (
+                    <div
+                        key={day.date}
+                        title={`${label(day.date)}: ${formatNumber(day.count)}`}
+                        className="flex-1 rounded-t-sm bg-primary"
+                        style={{
+                            height: `${Math.max(day.count > 0 ? 4 : 1, (day.count / max) * 100)}%`,
+                            opacity: day.count > 0 ? 1 : 0.15,
+                        }}
+                    />
+                ))}
+            </div>
+            <div className="mt-1 flex justify-between text-xs text-muted-foreground tabular-nums">
+                <span>{days.length > 0 && label(days[0].date)}</span>
+                <span>
+                    {days.length > 0 && label(days[days.length - 1].date)}
+                </span>
+            </div>
         </figure>
     );
 }
@@ -151,6 +199,8 @@ export function SalesBoard({
                     }
                 />
             </div>
+
+            <NewPerDay days={board.new.by_day} total={board.new.total} />
 
             <div className="grid gap-4 lg:grid-cols-3">
                 <Breakdown

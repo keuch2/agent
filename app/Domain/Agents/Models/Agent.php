@@ -26,6 +26,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property AgentStatus $status
  * @property string|null $waba_id WhatsApp Business Account ID (templates and broadcasts)
  * @property string|null $meta_token Meta token with whatsapp_business_management and _messaging, encrypted
+ * @property CarbonImmutable|null $leads_synced_at n8n's clock when its contacts were last copied to leads
  * @property CarbonImmutable|null $created_at
  * @property CarbonImmutable|null $updated_at
  */
@@ -41,7 +42,7 @@ class Agent extends Model
 
     protected function casts(): array
     {
-        return ['status' => AgentStatus::class, 'meta_token' => 'encrypted'];
+        return ['status' => AgentStatus::class, 'meta_token' => 'encrypted', 'leads_synced_at' => 'immutable_datetime'];
     }
 
     /**

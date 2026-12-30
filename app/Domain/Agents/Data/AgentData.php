@@ -107,20 +107,35 @@ final class AgentData
     }
 
     /**
+     * The clock of n8n's database, which dates every message.
+     */
+    public function now(): CarbonImmutable
+    {
+        return CarbonImmutable::parse((string) $this->db()->scalar('SELECT now()'));
+    }
+
+    /**
      * One row per contact of the given numbers (session), to keep the leads
      * up to date: first message ID and time, last time, number of messages,
      * whether it was handed over and the profile name.
      *
+     * With `$since`, only the contacts with a message after that time (each
+     * of them with its whole conversation summed up).
+     *
      * @param  list<string>  $phoneNumberIds
      * @return list<array{pid: string, telefono: string, id: int, primero: string|null, ultimo: string|null, mensajes: int, derivada: bool, nombre: string|null}>
      */
-    public function contactSummaries(array $phoneNumberIds): array
+    public function contactSummaries(array $phoneNumberIds, ?CarbonImmutable $since = null): array
     {
         if ($phoneNumberIds === []) {
             return [];
         }
 
         $marker = $this->escapeLike(self::HANDOVER_MARKER);
+        $pids = $this->pgArray($phoneNumberIds);
+        $recent = $since === null ? '' : "
+                       AND h.session_id IN (SELECT x.session_id FROM n8n_chat_histories x
+                                             WHERE split_part(x.session_id, ':', 1) = ANY(CAST(? AS text[])) AND x.creado > ?)";
         $rows = $this->db()->select("
             SELECT s.*, c.nombre
               FROM (
@@ -129,11 +144,11 @@ final class AgentData
                            min(h.id) AS id, min(h.creado) AS primero, max(h.creado) AS ultimo, count(*) AS mensajes,
                            bool_or(h.message->>'type' = 'ai' AND ".self::TEXT." LIKE '%{$marker}%') AS derivada
                       FROM n8n_chat_histories h
-                     WHERE split_part(h.session_id, ':', 1) = ANY(CAST(? AS text[]))
+                     WHERE split_part(h.session_id, ':', 1) = ANY(CAST(? AS text[])){$recent}
                      GROUP BY h.session_id
                    ) s
               LEFT JOIN contactos c ON c.phone_number_id = s.pid AND c.telefono = s.telefono
-        ", [$this->pgArray($phoneNumberIds)]);
+        ", $since === null ? [$pids] : [$pids, $pids, $since->toIso8601String()]);
 
         return array_values(array_map(fn ($r) => [
             'pid' => (string) $r->pid,
@@ -383,7 +398,7 @@ final class AgentData
      * Contacts whose first message ever falls in the period.
      *
      * @param  list<string>  $phoneNumberIds
-     * @return list<string> their `telefono`
+     * @return list<array{telefono: string, primero: string}> each with the time of that first message
      */
     public function newContacts(array $phoneNumberIds, CarbonImmutable $from, CarbonImmutable $to): array
     {
@@ -392,14 +407,14 @@ final class AgentData
         }
 
         $rows = $this->db()->select("
-            SELECT split_part(h.session_id, ':', 2) AS telefono
+            SELECT split_part(h.session_id, ':', 2) AS telefono, min(h.creado) AS primero
               FROM n8n_chat_histories h
-             WHERE split_part(h.session_id, ':', 1) = ANY(CAST(? AS text[])) AND ".self::NOT_BROADCAST.'
+             WHERE split_part(h.session_id, ':', 1) = ANY(CAST(? AS text[]))
              GROUP BY h.session_id
             HAVING min(h.creado) >= ? AND min(h.creado) < ?
-        ', [$this->pgArray($phoneNumberIds), $from->toIso8601String(), $to->toIso8601String()]);
+        ", [$this->pgArray($phoneNumberIds), $from->toIso8601String(), $to->toIso8601String()]);
 
-        return array_values(array_map(fn ($row): string => (string) $row->telefono, $rows));
+        return array_values(array_map(fn ($row): array => ['telefono' => (string) $row->telefono, 'primero' => (string) $row->primero], $rows));
     }
 
     /**

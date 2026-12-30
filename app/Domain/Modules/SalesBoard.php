@@ -49,15 +49,22 @@ final class SalesBoard
         $numbers = array_values($grants->flatMap(fn (AgentGrant $g) => $g->phoneNumberIds())->all());
         $agentIds = array_values($grants->keys()->all());
         $has = fn (string ...$modules): bool => array_intersect($modules, $enabled) !== [];
-        $new = $this->data->newContacts($numbers, $from, $to);
+        $firsts = $this->data->newContacts($numbers, $from, $to);
+        $new = array_column($firsts, 'telefono');
+        $perDay = array_count_values(array_map(fn (array $c): string => CarbonImmutable::parse($c['primero'])->setTimezone($tenant->timezone)->toDateString(), $firsts));
+        $days = [];
+        for ($day = $from->setTimezone($tenant->timezone)->startOfDay(); $day->lessThanOrEqualTo($to); $day = $day->addDay()) {
+            $days[] = ['date' => $day->toDateString(), 'count' => $perDay[$day->toDateString()] ?? 0];
+        }
 
-        return $this->store->scoped($tenant, function (Connection $db) use ($tenant, $numbers, $agentIds, $from, $to, $new, $has): array {
+        return $this->store->scoped($tenant, function (Connection $db) use ($tenant, $numbers, $agentIds, $from, $to, $new, $days, $has): array {
             $config = (array) json_decode((string) $db->table('modulos.modulos_activos')->where('modulo', self::MODULE)->value('config'), true);
             $profiles = $new === [] ? collect() : $db->table('modulos.fichas')->whereIn('phone_number_id', $numbers)->whereIn('telefono', $new)->get(['telefono', 'datos', 'origen']);
 
             return [
                 'new' => [
                     'total' => count($new),
+                    'by_day' => $days,
                     'by_country' => $this->tally(array_map(self::country(...), $new)),
                     'by_origin' => $this->tally([
                         ...$profiles->map(fn (stdClass $p): ?string => self::origin($p->origen))->filter()->values()->all(),

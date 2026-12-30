@@ -10,7 +10,7 @@ use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
-pest()->extend(TestCase::class)->in('Feature');
+pest()->extend(TestCase::class)->in('Feature', 'Acceptance');
 
 function tenantUser(?Tenant $tenant = null, TenantRole $role = TenantRole::Admin): User
 {

@@ -1314,7 +1314,6 @@ BEGIN
     END LOOP;
     RETURN v_n;
 END $$;
-CREATE INDEX IF NOT EXISTS n8n_chat_histories_creado_idx ON public.n8n_chat_histories (creado);
 
 -- ----------------------------------------------------------------- permisos
 

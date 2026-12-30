@@ -59,7 +59,9 @@ it('keeps what the team filled in when the conversation goes on', function () {
 
     $lead = leadOf('595991837183');
     DB::connection(TenantContext::ADMIN_CONNECTION)->table('leads')->where('id', $lead->id)->update(['name' => 'Boris Dedoff', 'company' => 'Mister Co.']);
-    n8nMessage('111', '595991837183', 'human', 'Sigo interesado', '2026-11-21T09:00:00Z');
+    // n8n dates a message when it writes it: only conversations with something new are read again.
+    $at = now()->startOfSecond();
+    n8nMessage('111', '595991837183', 'human', 'Sigo interesado', $at->toIso8601String());
 
     $this->actingAs($admin)->get(route('leads.index'));
 
@@ -67,7 +69,26 @@ it('keeps what the team filled in when the conversation goes on', function () {
     expect($lead->name)->toBe('Boris Dedoff')
         ->and($lead->company)->toBe('Mister Co.')
         ->and($lead->message_count)->toBe(3)
-        ->and($lead->last_message_at?->utc()->toIso8601String())->toBe('2026-11-21T09:00:00+00:00');
+        ->and($lead->last_message_at?->utc()->toIso8601String())->toBe($at->utc()->toIso8601String());
+});
+
+it('reads again only the conversations with new messages, until a full resync is asked for', function () {
+    $admin = tenantUser($this->tenant);
+    $this->actingAs($admin)->get(route('leads.index'));
+
+    // A message that shows up dated in the past (a backfill) is not seen…
+    n8nMessage('111', '595991837183', 'human', 'Cargado a mano', '2026-11-21T09:00:00Z');
+    n8nMessage('111', '595970000009', 'human', 'Contacto nuevo');
+    $this->get(route('leads.index'));
+
+    expect(leadOf('595991837183')->message_count)->toBe(2)
+        ->and(leadOf('595970000009')->message_count)->toBe(1);
+
+    // …until the agents are read from scratch.
+    $this->artisan('leads:resync')->assertSuccessful();
+    $this->actingAs(tenantUser($this->tenant))->get(route('leads.index'));   // another user: the agents are read again, as in a new request
+
+    expect(leadOf('595991837183')->message_count)->toBe(3);
 });
 
 it('merges the numbers of one agent into one lead per contact', function () {

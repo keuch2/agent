@@ -97,7 +97,10 @@ final class ApplyAgentEvents
                 ? $to !== null && $to->position > $from->position
                 : $event['tipo'] !== 'calificado');
 
-            if ($to !== null && $forward && ! $changedAfter && $this->move->handle($lead, $to, null, null, $at)) {
+            if ($to !== null && $forward && ! $changedAfter && $from?->id !== $to->id) {
+                $lead->lead_stage_id = $to->id;
+                $lead->save();
+                $this->move->record($lead, $from?->name, $to, null, null, $at);
                 $lastChange[$lead->id] = $at->toIso8601String();
             }
         }

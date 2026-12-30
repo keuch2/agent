@@ -39,6 +39,9 @@ CREATE TABLE IF NOT EXISTS n8n_chat_histories (
 );
 ALTER TABLE n8n_chat_histories ADD COLUMN IF NOT EXISTS creado timestamptz DEFAULT now();
 CREATE INDEX IF NOT EXISTS n8n_chat_histories_session_idx ON n8n_chat_histories (session_id, id);
+-- Mensajes de un numero en un periodo: el portal los busca asi (estadisticas,
+-- leads con mensajes nuevos, conversaciones del mes) y sin esto recorre toda la tabla.
+CREATE INDEX IF NOT EXISTS n8n_chat_histories_numero_creado_idx ON n8n_chat_histories (split_part(session_id, ':', 1), creado);
 
 -- Contactos: nombre de perfil de WhatsApp de cada cliente final, para el
 -- portal de clientes (agent.codexpy.com). Lo actualiza el nodo "Registrar
@@ -135,6 +138,69 @@ CREATE TABLE IF NOT EXISTS estados_mensaje (
     PRIMARY KEY (wamid, estado)
 );
 CREATE INDEX IF NOT EXISTS estados_mensaje_creado_idx ON estados_mensaje (creado);
+
+-- ---------------------------------------------------------------------------
+-- Community Manager IA (bin/generar-community.py): un solo agente de Facebook
+-- e Instagram para todas las organizaciones que atiende Mister Co.
+-- Una fila por organizacion; se carga con bin/organizacion.py desde
+-- clientes/community/*.md. pagina_id hace de phone_number_id en el resto de
+-- las tablas (memoria, pausas, contactos, eventos, consumos, cupos).
+CREATE TABLE IF NOT EXISTS organizaciones (
+    pagina_id    text        PRIMARY KEY,           -- pagina de Facebook
+    instagram_id text        UNIQUE,                -- cuenta profesional de Instagram (1784...)
+    nombre       text        NOT NULL,
+    info         text        NOT NULL,              -- todo lo que el agente sabe de la organizacion
+    tono         text        NOT NULL DEFAULT '',
+    equipo       text        NOT NULL,              -- emails que reciben los casos y pueden dar instrucciones (con comas)
+    activa       boolean     NOT NULL DEFAULT false, -- false = el agente no contesta
+    actualizado  timestamptz NOT NULL DEFAULT now()
+);
+
+-- Casos que el agente consulta al equipo por email. El codigo va en el asunto
+-- y es la llave para responder: no mostrarlo fuera del equipo.
+--   abierto            espera al equipo
+--   procesando         se esta ejecutando la respuesta del equipo
+--   esperando_cliente  el equipo pidio preguntarle algo a la persona
+--   cerrado
+CREATE TABLE IF NOT EXISTS casos (
+    codigo         text        PRIMARY KEY DEFAULT 'CM-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 12)),
+    pagina_id      text        NOT NULL REFERENCES organizaciones (pagina_id),
+    telefono       text        NOT NULL,            -- fb-<PSID> o ig-<IGSID>
+    canal          text        NOT NULL,            -- facebook, instagram
+    evento         text        NOT NULL,            -- mensaje, comentario
+    usuario_id     text        NOT NULL,
+    usuario        text,
+    nombre         text,
+    comment_id     text,
+    publicacion    text,
+    enlace         text,
+    texto          text        NOT NULL,
+    tipo           text        NOT NULL,            -- queja, salud, politica, experto, sin_dato, venta, persona, equipo, sin_creditos
+    resumen        text,
+    sugerencia     text,
+    estado         text        NOT NULL DEFAULT 'abierto',
+    privado_usado  boolean     NOT NULL DEFAULT false, -- Meta: un solo privado por comentario
+    ultimo_privado timestamptz,                     -- ultimo privado de la persona (ventana de 24 h)
+    recordatorios  integer     NOT NULL DEFAULT 0,
+    respuesta      text,                            -- lo que indico el equipo
+    respondio      text,
+    creado         timestamptz NOT NULL DEFAULT now(),
+    actualizado    timestamptz NOT NULL DEFAULT now(), -- ultima novedad de la persona
+    tomado         timestamptz,
+    cerrado        timestamptz
+);
+CREATE UNIQUE INDEX IF NOT EXISTS casos_abiertos_idx ON casos (pagina_id, telefono, (COALESCE(comment_id, '')))
+    WHERE estado <> 'cerrado';
+CREATE INDEX IF NOT EXISTS casos_contacto_idx ON casos (pagina_id, telefono);
+
+-- IDs de Meta ya vistos: "entrada" evita responder dos veces si Meta repite un
+-- aviso; "salida" distingue lo que envio el agente de lo que escribio una
+-- persona del equipo desde la bandeja (que pausa al agente).
+CREATE TABLE IF NOT EXISTS cm_mensajes (
+    id        text        PRIMARY KEY,
+    direccion text        NOT NULL,
+    creado    timestamptz NOT NULL DEFAULT now()
+);
 
 -- Rol de solo lectura del portal de clientes (crear una vez, como superusuario):
 --   CREATE ROLE portal_lector LOGIN PASSWORD 'CLAVE';
