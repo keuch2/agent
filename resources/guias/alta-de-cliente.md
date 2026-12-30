@@ -16,6 +16,7 @@ Los agentes no tienen webhook propio: los llama la entrada, y por eso **tienen q
 - [Editor de n8n](https://agentic.codexpy.com/home/workflows): todos los workflows.
 - [Entrada WhatsApp](https://agentic.codexpy.com/workflow/EntradaWhatsApp1): la tabla `AGENTES` está en el nodo *Elegir agente*.
 - [Entrada Facebook e Instagram](https://agentic.codexpy.com/workflow/EntradaMeta00001): la tabla `AGENTES` está en el nodo *Normalizar*.
+- [Plantilla del agente de WhatsApp](https://agentic.codexpy.com/workflow/PlantillaAgente1): la que se duplica para cada cliente nuevo. No se publica.
 - [Agente WhatsApp - Mister Co.](https://agentic.codexpy.com/workflow/AgenteMisterCo01) y [Agente Facebook e Instagram - Mister Co.](https://agentic.codexpy.com/workflow/MetaMisterCo0001).
 - [Agente WhatsApp común](https://agentic.codexpy.com/workflow/AgenteComun00001), para clientes sin workflow propio.
 - [Credenciales](https://agentic.codexpy.com/home/credentials) y [ejecuciones](https://agentic.codexpy.com/home/executions).
@@ -65,10 +66,10 @@ Los agentes no tienen webhook propio: los llama la entrada, y por eso **tienen q
    `curl -X POST "https://graph.facebook.com/v21.0/WABA_ID/subscribed_apps" -H "Authorization: Bearer TOKEN_PERMANENTE"`
    Anotar el **Phone Number ID** ([WhatsApp Manager](https://business.facebook.com/wa/manage/phone-numbers/) o API Setup).
 2. Duplicar "PLANTILLA - Agente WhatsApp con derivación" y renombrar la copia: `Agente WhatsApp - NOMBRE DEL CLIENTE`.
-   Al 2026-12-30 la plantilla no está cargada en la instancia de producción. Hay que importarla una vez desde el servidor (`bash bin/n8n.sh import:workflow --input=workflows/plantilla-agente-whatsapp.json`; queda sin publicar y no atiende a nadie) o, mientras tanto, duplicar [Agente WhatsApp - Mister Co.](https://agentic.codexpy.com/workflow/AgenteMisterCo01) y reemplazarle los datos y las instrucciones.
+   En producción la [plantilla](https://agentic.codexpy.com/workflow/PlantillaAgente1) está al día desde el 2026-12-30, sin publicar: se duplica desde el editor (menú del workflow → **Duplicate**) y nunca se publica ni se edita ella misma. Si cambia en el repositorio, volver a importarla desde el servidor con sus credenciales (así se hizo: la copia anterior quedó en `/root/PlantillaAgente1.bak-20261230-2035.json`).
 3. En el nodo **Datos del cliente**, completar `negocio`, `info_negocio`, `email_derivacion`, `whatsapp_derivacion` (número con código de país, sin el signo +), `horas_pausa` (cuántas horas queda en silencio el agente después de derivar; por defecto 24), `mensaje_pausa`, `minutos_seguimiento` (si el agente hizo una pregunta y el cliente no responde en ese tiempo, se le escribe una vez; por defecto 5) y `mensaje_seguimiento`.
    La credencial **Postgres agentes** (memoria y pausas) ya viene asignada.
-4. Asignar "WhatsApp Mister Co." en **Responder al cliente**, **Solo texto**, **Aviso de pausa**, **Enviar seguimiento** y **Avisar por WhatsApp**; Anthropic en **Modelo Claude** y SMTP en **Avisar por email** (cambiar el remitente `agente@ejemplo.com` por la cuenta real).
+4. En producción la plantilla ya trae asignadas las credenciales comunes, y la copia las hereda: alcanza con revisarlas. Si faltan: asignar "WhatsApp Mister Co." en **Responder al cliente**, **Solo texto**, **Aviso de pausa**, **Enviar seguimiento** y **Avisar por WhatsApp**; Anthropic en **Modelo Claude** y SMTP en **Avisar por email** (cambiar el remitente `agente@ejemplo.com` por la cuenta real).
 5. En **Settings** del workflow, verificar que **Error Workflow** sea "Errores de agentes" (viene de la plantilla).
 6. Publicar el agente. Después, en [**Entrada WhatsApp**](https://agentic.codexpy.com/workflow/EntradaWhatsApp1) > **Elegir agente**, agregar `'PHONE_NUMBER_ID': 'ID_DEL_WORKFLOW'` en `AGENTES` y publicar la entrada.
 
