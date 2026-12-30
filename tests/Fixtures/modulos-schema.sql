@@ -60,7 +60,10 @@ INSERT INTO modulos.catalogo_modulos (clave, nombre, descripcion, orden, requier
 ('catalogo', 'Catálogo', 'El agente consulta los productos, variantes, precios y stock que carga la empresa, y manda sus fotos o archivos. No informa nada que no esté cargado.', 30,
  '[["dato:productos_cargados"]]', '[]', true),
 ('calificacion', 'Calificación', 'El agente pide y guarda los datos que la empresa define para cada persona (nombre, tipo de cliente, zona…) y anota si llegó por un anuncio.', 40,
- '[["dato:datos_a_pedir"]]', '[]', true)
+ '[["dato:datos_a_pedir"]]', '[]', true),
+('pedidos', 'Pedidos y presupuestos', 'El agente arma el pedido, le muestra el resumen a la persona y lo toma recién cuando lo confirma. Con catálogo usa sus productos y precios; sin catálogo anota lo que se pide, como un presupuesto.', 50, '[]',
+ '[{"clave":"nombre","etiqueta":"Cómo se llama (pedido, presupuesto, reserva…)","tipo":"texto","defecto":"pedido","max":30},
+   {"clave":"datos_extra","etiqueta":"Qué pedirle a la persona antes de armarlo","tipo":"texto","defecto":"Dirección de entrega y forma de pago","max":200}]', true)
 ON CONFLICT (clave) DO UPDATE SET nombre = EXCLUDED.nombre, descripcion = EXCLUDED.descripcion, orden = EXCLUDED.orden,
     requiere = EXCLUDED.requiere, campos = EXCLUDED.campos, disponible = EXCLUDED.disponible;
 
@@ -124,6 +127,40 @@ CREATE TABLE IF NOT EXISTS modulos.adjuntos (
     enviado         timestamptz
 );
 CREATE INDEX IF NOT EXISTS adjuntos_pendientes_idx ON modulos.adjuntos (phone_number_id, telefono) WHERE enviado IS NULL;
+
+-- Pedidos y presupuestos. Nacen como borrador cuando el agente arma el resumen
+-- y pasan a confirmado cuando la persona lo acepta. Un borrador por persona.
+CREATE TABLE IF NOT EXISTS modulos.pedidos (
+    id              bigserial     PRIMARY KEY,
+    empresa_id      bigint        NOT NULL REFERENCES modulos.empresas (id),
+    phone_number_id text          NOT NULL,
+    telefono        text          NOT NULL,
+    numero          integer,                             -- correlativo de la empresa, al confirmar
+    estado          text          NOT NULL DEFAULT 'borrador' CHECK (estado IN ('borrador', 'confirmado', 'cancelado')),
+    total           numeric(14,2),                       -- NULL si algun item no tiene precio
+    moneda          text          NOT NULL DEFAULT 'PYG',
+    notas           text          NOT NULL DEFAULT '',   -- entrega, pago y lo que la empresa pida
+    huella          text          NOT NULL,              -- items normalizados: reconoce un pedido repetido
+    creado          timestamptz   NOT NULL DEFAULT now(),
+    actualizado     timestamptz   NOT NULL DEFAULT now(),
+    confirmado      timestamptz,
+    UNIQUE (empresa_id, numero)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS pedidos_un_borrador_idx ON modulos.pedidos (phone_number_id, telefono) WHERE estado = 'borrador';
+CREATE INDEX IF NOT EXISTS pedidos_contacto_idx ON modulos.pedidos (phone_number_id, telefono, id);
+
+CREATE TABLE IF NOT EXISTS modulos.pedido_items (
+    id          bigserial     PRIMARY KEY,
+    pedido_id   bigint        NOT NULL REFERENCES modulos.pedidos (id) ON DELETE CASCADE,
+    empresa_id  bigint        NOT NULL REFERENCES modulos.empresas (id),
+    producto_id bigint,                                  -- modulos.productos, si salio del catalogo
+    codigo      text,
+    descripcion text          NOT NULL,
+    cantidad    numeric(12,2) NOT NULL CHECK (cantidad > 0),
+    precio      numeric(14,2),                           -- el del catalogo al armar el pedido
+    sin_stock   boolean       NOT NULL DEFAULT false     -- el catalogo no tenia esa cantidad: se informa, no se descuenta
+);
+CREATE INDEX IF NOT EXISTS pedido_items_pedido_idx ON modulos.pedido_items (pedido_id);
 
 CREATE TABLE IF NOT EXISTS modulos.modulos_activos (
     empresa_id  bigint      NOT NULL REFERENCES modulos.empresas (id),
@@ -501,6 +538,125 @@ BEGIN
         CASE WHEN v_faltan IS NULL THEN 'Ya están todos los datos obligatorios.' ELSE 'Faltan los obligatorios: ' || v_faltan || '.' END);
 END $$;
 
+-- ------------------------------------------------------------------ pedidos
+
+-- El pedido como se le muestra a la persona.
+CREATE OR REPLACE FUNCTION modulos.resumen_pedido(p_pedido bigint, p_nombre text DEFAULT 'pedido') RETURNS text
+LANGUAGE sql STABLE AS $$
+    SELECT concat(
+        initcap(left(p_nombre, 1)) || substr(p_nombre, 2), CASE WHEN p.numero IS NOT NULL THEN ' N° ' || p.numero END, E':\n',
+        (SELECT string_agg(concat('- ', trim(to_char(i.cantidad, 'FM999999990.##'), '.'), ' × ', i.descripcion,
+                    CASE WHEN i.precio IS NOT NULL THEN concat(' — ', modulos.precio(i.precio, p.moneda),
+                         CASE WHEN i.cantidad <> 1 THEN ' c/u = ' || modulos.precio(i.precio * i.cantidad, p.moneda) END) END,
+                    CASE WHEN i.sin_stock THEN ' (sin stock suficiente cargado: el equipo confirma la disponibilidad)' END), E'\n' ORDER BY i.id)
+         FROM modulos.pedido_items i WHERE i.pedido_id = p.id),
+        CASE WHEN p.total IS NOT NULL THEN E'\nTotal: ' || modulos.precio(p.total, p.moneda)
+             WHEN EXISTS (SELECT 1 FROM modulos.pedido_items i WHERE i.pedido_id = p.id AND i.precio IS NOT NULL) THEN E'\nTotal: a confirmar por el equipo' END,
+        CASE WHEN p.notas <> '' THEN E'\nDatos: ' || p.notas END)
+    FROM modulos.pedidos p WHERE p.id = p_pedido
+$$;
+
+-- Arma (o rearma) el borrador de la persona y devuelve el resumen para mostrarle.
+-- p_d: {"items": [{"codigo" | "descripcion", "cantidad"}], "notas", "repetir"}.
+CREATE OR REPLACE FUNCTION modulos.armar_pedido(p_empresa bigint, p_numero text, p_telefono text, p_d jsonb) RETURNS text
+LANGUAGE plpgsql AS $$
+DECLARE
+    v_nombre text;
+    v_catalogo boolean;
+    v_moneda text;
+    v_mal text;
+    v_huella text;
+    v_repetido integer;
+    v_id bigint;
+BEGIN
+    SELECT coalesce(nullif(trim(e.config->>'nombre'), ''), 'pedido') INTO v_nombre FROM modulos.efectivos(p_empresa) e WHERE e.modulo = 'pedidos';
+    SELECT EXISTS (SELECT 1 FROM modulos.efectivos(p_empresa) e WHERE e.modulo = 'catalogo') INTO v_catalogo;
+    SELECT moneda INTO v_moneda FROM modulos.empresas WHERE id = p_empresa;
+    IF jsonb_typeof(p_d->'items') IS DISTINCT FROM 'array' OR jsonb_array_length(p_d->'items') = 0 THEN
+        RETURN format('Falta "items": la lista de lo que pide, por ejemplo {"items": [{%s, "cantidad": 2}]}.', CASE WHEN v_catalogo THEN '"codigo": "REM-1"' ELSE '"descripcion": "lo que pide"' END);
+    END IF;
+    IF jsonb_array_length(p_d->'items') > 50 THEN RETURN 'Son demasiados items para un solo ' || v_nombre || ' (máximo 50). Derivá la consulta a una persona.'; END IF;
+
+    CREATE TEMP TABLE IF NOT EXISTS _items (orden integer, producto_id bigint, codigo text, descripcion text, cantidad numeric, precio numeric, sin_stock boolean, mal text) ON COMMIT DROP;
+    TRUNCATE _items;
+    INSERT INTO _items
+    SELECT x.orden, pr.id, pr.codigo,
+           CASE WHEN v_catalogo THEN concat_ws(' ', pr.nombre, nullif(pr.variante, '')) ELSE left(trim(x.i->>'descripcion'), 200) END,
+           CASE WHEN x.i->>'cantidad' ~ '^\d+([.,]\d+)?$' THEN replace(x.i->>'cantidad', ',', '.')::numeric WHEN x.i ? 'cantidad' THEN NULL ELSE 1 END,
+           pr.precio, false,
+           CASE WHEN v_catalogo AND pr.id IS NULL THEN 'no existe el código "' || coalesce(x.i->>'codigo', '') || '"'
+                WHEN NOT v_catalogo AND coalesce(trim(x.i->>'descripcion'), '') = '' THEN 'falta la descripción'
+           END
+    FROM jsonb_array_elements(p_d->'items') WITH ORDINALITY x(i, orden)
+    LEFT JOIN modulos.productos pr ON v_catalogo AND pr.empresa_id = p_empresa AND pr.activo AND modulos.norm(pr.codigo) = modulos.norm(trim(x.i->>'codigo'));
+    UPDATE _items SET mal = 'la cantidad tiene que ser un número mayor que cero' WHERE mal IS NULL AND (cantidad IS NULL OR cantidad <= 0 OR cantidad > 9999999);
+    UPDATE _items t SET sin_stock = true FROM modulos.productos pr WHERE pr.id = t.producto_id AND pr.stock IS NOT NULL AND pr.stock < t.cantidad;
+
+    SELECT string_agg('item ' || orden || ': ' || mal, '; ' ORDER BY orden) INTO v_mal FROM _items WHERE mal IS NOT NULL;
+    IF v_mal IS NOT NULL THEN
+        RETURN 'No se armó el ' || v_nombre || ': ' || v_mal || '.' || CASE WHEN v_catalogo THEN ' Los códigos salen de consultar_catalogo.' ELSE '' END;
+    END IF;
+
+    SELECT md5(string_agg(coalesce(modulos.norm(codigo), modulos.norm(descripcion)) || '×' || cantidad, '|' ORDER BY coalesce(modulos.norm(codigo), modulos.norm(descripcion)))) INTO v_huella FROM _items;
+    SELECT numero INTO v_repetido FROM modulos.pedidos
+    WHERE phone_number_id = p_numero AND telefono = p_telefono AND estado = 'confirmado' AND huella = v_huella AND confirmado > now() - interval '24 hours'
+    ORDER BY id DESC LIMIT 1;
+    IF v_repetido IS NOT NULL AND coalesce(p_d->>'repetir', '') NOT IN ('true', '1', 'si', 'sí') THEN
+        RETURN format('Esta persona ya tiene tomado un %s igual (N° %s). No lo armes de nuevo: puede ser el mismo. Preguntale si quiere otro igual además de ese; solo si dice que sí, repetí esta acción agregando "repetir": true.', v_nombre, v_repetido);
+    END IF;
+
+    DELETE FROM modulos.pedidos WHERE phone_number_id = p_numero AND telefono = p_telefono AND estado = 'borrador';
+    INSERT INTO modulos.pedidos (empresa_id, phone_number_id, telefono, moneda, notas, huella, total)
+    SELECT p_empresa, p_numero, p_telefono, v_moneda, left(coalesce(trim(p_d->>'notas'), ''), 1000), v_huella,
+           CASE WHEN bool_and(precio IS NOT NULL) THEN sum(precio * cantidad) END FROM _items
+    RETURNING id INTO v_id;
+    INSERT INTO modulos.pedido_items (pedido_id, empresa_id, producto_id, codigo, descripcion, cantidad, precio, sin_stock)
+    SELECT v_id, p_empresa, producto_id, codigo, descripcion, cantidad, precio, sin_stock FROM _items ORDER BY orden;
+
+    RETURN concat(E'Resumen para mostrarle a la persona, completo y sin cambiarlo:\n\n', modulos.resumen_pedido(v_id, v_nombre),
+                  E'\n\nTodavía NO está tomado. Mostrale el resumen y preguntale si lo confirma. Recién cuando responda que sí, usá confirmar_pedido.');
+END $$;
+
+-- Toma el borrador, si la persona respondio despues de verlo. Repetir la
+-- confirmacion no crea otro pedido.
+CREATE OR REPLACE FUNCTION modulos.confirmar_pedido(p_empresa bigint, p_numero text, p_telefono text) RETURNS text
+LANGUAGE plpgsql AS $$
+DECLARE
+    v_nombre text;
+    v modulos.pedidos;
+    v_ultimo integer;
+BEGIN
+    SELECT coalesce(nullif(trim(e.config->>'nombre'), ''), 'pedido') INTO v_nombre FROM modulos.efectivos(p_empresa) e WHERE e.modulo = 'pedidos';
+    SELECT * INTO v FROM modulos.pedidos WHERE phone_number_id = p_numero AND telefono = p_telefono AND estado = 'borrador' FOR UPDATE;
+    IF NOT FOUND THEN
+        SELECT numero INTO v_ultimo FROM modulos.pedidos
+        WHERE phone_number_id = p_numero AND telefono = p_telefono AND estado = 'confirmado' AND confirmado > now() - interval '24 hours' ORDER BY id DESC LIMIT 1;
+        RETURN CASE WHEN v_ultimo IS NOT NULL THEN format('El %s N° %s ya estaba tomado: no hay nada nuevo que confirmar y no se toma dos veces. Decile que ya lo tienen.', v_nombre, v_ultimo)
+                    ELSE format('No hay ningún %s armado. Armalo primero con armar_pedido y mostrale el resumen.', v_nombre) END;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM modulos.mensajes m WHERE m.phone_number_id = p_numero AND m.telefono = p_telefono AND m.creado > v.actualizado) THEN
+        RETURN 'Todavía no se puede confirmar: la persona no respondió después de que se armó el resumen. Mostráselo y esperá a que diga que sí.';
+    END IF;
+
+    PERFORM pg_advisory_xact_lock(hashtextextended('pedidos:' || p_empresa, 7302));
+    UPDATE modulos.pedidos SET estado = 'confirmado', confirmado = now(), actualizado = now(),
+           numero = (SELECT coalesce(max(numero), 0) + 1 FROM modulos.pedidos WHERE empresa_id = p_empresa)
+    WHERE id = v.id RETURNING * INTO v;
+    INSERT INTO public.eventos (workflow_id, phone_number_id, telefono, tipo, datos)
+    VALUES ('', p_numero, p_telefono, 'pedido_tomado', jsonb_strip_nulls(jsonb_build_object('pedido', v.id, 'numero', v.numero, 'total', v.total)));
+    RETURN format(E'Listo: quedó tomado el %s N° %s. Avisale a la persona, con el número, y decile que el equipo la va a contactar para coordinar. '
+                  || E'Después derivá la conversación: terminá tu respuesta con una línea aparte que diga ##DERIVAR## %s N° %s y, en la misma línea, lo que pidió y sus datos.',
+                  v_nombre, v.numero, initcap(left(v_nombre, 1)) || substr(v_nombre, 2), v.numero);
+END $$;
+
+CREATE OR REPLACE FUNCTION modulos.cancelar_pedido(p_empresa bigint, p_numero text, p_telefono text) RETURNS text
+LANGUAGE plpgsql AS $$
+BEGIN
+    UPDATE modulos.pedidos SET estado = 'cancelado', actualizado = now() WHERE phone_number_id = p_numero AND telefono = p_telefono AND estado = 'borrador';
+    RETURN CASE WHEN FOUND THEN 'Se descartó lo que estaba armado y sin confirmar.'
+                ELSE 'No había nada sin confirmar. Lo que ya está tomado no se cancela desde acá: si quiere cancelarlo, derivá a una persona.' END;
+END $$;
+
 -- Lo que el agente tiene que saber para usar los modulos activos de la empresa:
 -- "prompt" se suma a sus instrucciones y "acciones" describe la herramienta.
 -- Sin acciones disponibles devuelve '{}' y atiende el agente sin herramienta.
@@ -551,6 +707,27 @@ BEGIN
         v_acciones := v_acciones || E'\n- guardar_datos: guarda datos de la persona. datos: {"clave": "valor", …}, con las claves de DATOS DE LA PERSONA. Podés mandar varios a la vez.';
     END IF;
 
+    IF 'pedidos' = ANY (v_activos) THEN
+        SELECT coalesce(nullif(trim(e.config->>'nombre'), ''), 'pedido'), coalesce(nullif(trim(e.config->>'datos_extra'), ''), '')
+        INTO v_t, v_faltan FROM modulos.efectivos(v_empresa) e WHERE e.modulo = 'pedidos';
+        v_prompt := v_prompt || E'\n\n' || upper(v_t) || E'S\n'
+            || '- Cuando la persona ya decidió qué quiere, armá el ' || v_t || ' con la acción armar_pedido'
+            || CASE WHEN 'catalogo' = ANY (v_activos) THEN ', con los códigos que devuelve consultar_catalogo y las cantidades.' ELSE ', con la descripción de cada cosa que pide.' END
+            || CASE WHEN v_faltan <> '' THEN ' Antes pedile: ' || v_faltan || ', y mandalo en "notas".' ELSE '' END || E'\n'
+            || E'- La acción te devuelve el resumen. Mostráselo completo, tal como viene, y preguntale si lo confirma.\n'
+            || '- Recién cuando diga que sí, usá confirmar_pedido. Nunca digas que el ' || v_t || E' está tomado, anotado o confirmado si esa acción no te lo dijo.\n'
+            || E'- Si quiere cambiar algo, volvé a armarlo completo con armar_pedido y mostrale el resumen nuevo. Si se arrepiente, usá cancelar_pedido.'
+            || coalesce((SELECT E'\n- Tiene uno armado y sin confirmar:\n' || modulos.resumen_pedido(p.id, v_t) FROM modulos.pedidos p
+                         WHERE p.phone_number_id = p_numero AND p.telefono = p_telefono AND p.estado = 'borrador'), '')
+            || coalesce((SELECT E'\n- El último que se le tomó fue el N° ' || p.numero || ', el ' || to_char(p.confirmado AT TIME ZONE e.zona, 'DD/MM/YYYY') || '.'
+                         FROM modulos.pedidos p JOIN modulos.empresas e ON e.id = p.empresa_id
+                         WHERE p.phone_number_id = p_numero AND p.telefono = p_telefono AND p.estado = 'confirmado' ORDER BY p.id DESC LIMIT 1), '');
+        v_acciones := v_acciones || E'\n- armar_pedido: arma el ' || v_t || ' y devuelve el resumen para mostrar. datos: {"items": [{'
+            || CASE WHEN 'catalogo' = ANY (v_activos) THEN '"codigo": "código del producto"' ELSE '"descripcion": "qué pide"' END || ', "cantidad": 1}], "notas": "entrega, pago y otros datos"}.'
+            || E'\n- confirmar_pedido: toma el ' || v_t || E' armado, cuando la persona ya dijo que sí al resumen. datos: {}.'
+            || E'\n- cancelar_pedido: descarta el ' || v_t || E' armado y sin confirmar. datos: {}.';
+    END IF;
+
     IF v_acciones = '' THEN RETURN '{}'; END IF;
     RETURN jsonb_build_object(
         'prompt', E'\n\nACCIONES\nTenés la herramienta "Acciones" para consultar y guardar datos del negocio. Usala antes de responder, las veces que haga falta. '
@@ -569,7 +746,8 @@ DECLARE
     v_error text;
 BEGIN
     SELECT empresa_id INTO v_empresa FROM modulos.numeros WHERE phone_number_id = p_numero;
-    v_modulo := CASE trim(p_accion) WHEN 'consultar_catalogo' THEN 'catalogo' WHEN 'enviar_foto' THEN 'catalogo' WHEN 'guardar_datos' THEN 'calificacion' END;
+    v_modulo := CASE trim(p_accion) WHEN 'consultar_catalogo' THEN 'catalogo' WHEN 'enviar_foto' THEN 'catalogo' WHEN 'guardar_datos' THEN 'calificacion'
+                                    WHEN 'armar_pedido' THEN 'pedidos' WHEN 'confirmar_pedido' THEN 'pedidos' WHEN 'cancelar_pedido' THEN 'pedidos' END;
     IF v_empresa IS NULL OR v_modulo IS NULL OR NOT EXISTS (SELECT 1 FROM modulos.efectivos(v_empresa) e WHERE e.modulo = v_modulo) THEN
         RETURN format('La acción "%s" no existe. Usá solo las de la lista.', left(p_accion, 60));
     END IF;
@@ -585,6 +763,9 @@ BEGIN
             WHEN 'consultar_catalogo' THEN modulos.consultar_catalogo(v_empresa, coalesce(d->>'busqueda', ''), coalesce(d->>'categoria', ''))
             WHEN 'enviar_foto' THEN modulos.enviar_foto(v_empresa, p_numero, p_telefono, coalesce(d->>'codigo', ''))
             WHEN 'guardar_datos' THEN modulos.guardar_datos(v_empresa, p_numero, p_telefono, d)
+            WHEN 'armar_pedido' THEN modulos.armar_pedido(v_empresa, p_numero, p_telefono, d)
+            WHEN 'confirmar_pedido' THEN modulos.confirmar_pedido(v_empresa, p_numero, p_telefono)
+            WHEN 'cancelar_pedido' THEN modulos.cancelar_pedido(v_empresa, p_numero, p_telefono)
         END;
     EXCEPTION WHEN OTHERS THEN
         v_error := SQLERRM;
@@ -600,14 +781,15 @@ DO $$
 DECLARE t record;
 BEGIN
     FOR t IN SELECT * FROM (VALUES ('empresas','id'), ('numeros','empresa_id'), ('modulos_activos','empresa_id'), ('mensajes','empresa_id'),
-                                   ('productos','empresa_id'), ('campos','empresa_id'), ('fichas','empresa_id'), ('adjuntos','empresa_id')) v(tabla, col) LOOP
+                                   ('productos','empresa_id'), ('campos','empresa_id'), ('fichas','empresa_id'), ('adjuntos','empresa_id'),
+                                   ('pedidos','empresa_id'), ('pedido_items','empresa_id')) v(tabla, col) LOOP
         EXECUTE format('ALTER TABLE modulos.%I ENABLE ROW LEVEL SECURITY', t.tabla);
         EXECUTE format('DROP POLICY IF EXISTS por_empresa ON modulos.%I', t.tabla);
         EXECUTE format('CREATE POLICY por_empresa ON modulos.%I USING (%I = nullif(current_setting(''app.empresa_id'', true), '''')::bigint)', t.tabla, t.col);
     END LOOP;
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'portal_modulos') THEN
         GRANT USAGE ON SCHEMA modulos TO portal_modulos;
-        GRANT SELECT ON modulos.catalogo_modulos, modulos.mensajes, modulos.fichas TO portal_modulos;
+        GRANT SELECT ON modulos.catalogo_modulos, modulos.mensajes, modulos.fichas, modulos.pedidos, modulos.pedido_items TO portal_modulos;
         GRANT SELECT, INSERT, UPDATE, DELETE ON modulos.empresas, modulos.numeros, modulos.modulos_activos, modulos.productos, modulos.campos TO portal_modulos;
         GRANT USAGE ON SEQUENCE modulos.productos_id_seq TO portal_modulos;
     END IF;

@@ -20,6 +20,7 @@ use App\Domain\Leads\Models\Lead;
 use App\Domain\Leads\Models\LeadStage;
 use App\Domain\Leads\Models\LeadTag;
 use App\Domain\Modules\ModuleStore;
+use App\Domain\Modules\Orders;
 use App\Domain\Modules\ProfileFields;
 use App\Domain\Tenancy\Models\Tenant;
 use App\Domain\Tenancy\TenantContext;
@@ -188,6 +189,7 @@ class LeadController extends PortalController
             'canEditContactPhone' => $fullPhone,
             'messages' => $data->messages($pids, $lead->telefono),
             'profile' => $this->profile($request, $pids, $lead->telefono),
+            'orders' => $this->orders($request, $pids, $lead->telefono),
             'events' => array_values(array_map(fn (array $a) => [
                 'type' => $a['tipo'],
                 'at' => $a['creado'],
@@ -215,6 +217,35 @@ class LeadController extends PortalController
             return app(ProfileFields::class)->profile($tenant, $phoneNumberIds, $telefono);
         } catch (Throwable $e) {
             Log::warning('No se pudo leer la ficha del contacto en n8n', ['error' => $e->getMessage()]);
+
+            return null;
+        }
+    }
+
+    /**
+     * Orders the agent took from the contact; null when the tenant does not
+     * have the module.
+     *
+     * @param  list<string>  $phoneNumberIds
+     * @return array{label: string, rows: list<array<string, mixed>>}|null
+     */
+    private function orders(Request $request, array $phoneNumberIds, string $telefono): ?array
+    {
+        $tenant = $request->attributes->get('tenant');
+
+        if (! $tenant instanceof Tenant || ! app(ModuleStore::class)->isEnabled($tenant, Orders::MODULE)) {
+            return null;
+        }
+
+        try {
+            $orders = app(Orders::class);
+
+            return [
+                'label' => $orders->label($tenant),
+                'rows' => array_map(fn (array $o): array => array_diff_key($o, ['phone_number_id' => true, 'telefono' => true]), $orders->ofContact($tenant, $phoneNumberIds, $telefono)),
+            ];
+        } catch (Throwable $e) {
+            Log::warning('No se pudieron leer los pedidos del contacto en n8n', ['error' => $e->getMessage()]);
 
             return null;
         }

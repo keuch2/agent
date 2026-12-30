@@ -19,6 +19,7 @@ export type Auth = {
         manageUsers?: boolean;
         manageCatalog?: boolean;
         manageLeadFields?: boolean;
+        viewOrders?: boolean;
         viewStats?: boolean;
         viewConversations?: boolean;
         viewActions?: boolean;

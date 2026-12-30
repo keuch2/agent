@@ -1,0 +1,60 @@
+<?php
+
+namespace App\Http\Controllers\Portal;
+
+use App\Domain\Agents\AgentGrant;
+use App\Domain\Agents\Enums\AgentAbility;
+use App\Domain\Leads\Actions\SyncLeads;
+use App\Domain\Leads\Models\Lead;
+use App\Domain\Modules\ModuleStore;
+use App\Domain\Modules\Orders;
+use App\Domain\Tenancy\Models\Tenant;
+use Illuminate\Http\Request;
+use Inertia\Inertia;
+use Inertia\Response;
+
+/**
+ * Orders and quotes the tenant's agents took, for the agents the user can
+ * see the conversations of.
+ */
+class OrderController extends PortalController
+{
+    private const int PER_PAGE = 30;
+
+    public function index(Request $request, Orders $orders, ModuleStore $modules, SyncLeads $sync): Response
+    {
+        $tenant = $request->attributes->get('tenant');
+        abort_unless($tenant instanceof Tenant && $modules->isEnabled($tenant, Orders::MODULE), 404);
+
+        $grants = $this->grants($request, AgentAbility::ViewConversations);
+        abort_if($grants->isEmpty(), 403);
+
+        $status = array_key_exists((string) $request->query('status'), Orders::STATUSES) ? (string) $request->query('status') : 'confirmado';
+        $result = $orders->page($tenant, $this->phoneNumberIds($grants), $status, self::PER_PAGE, max(1, $request->integer('page', 1)));
+        $byNumber = $this->byPhoneNumberId($grants);
+        $sync->handle($grants->map(fn (AgentGrant $grant) => $grant->agent));   // who ordered is a lead, with its name
+        $leads = Lead::query()->whereIn('telefono', array_column($result['rows'], 'telefono'))->get()
+            ->keyBy(fn (Lead $lead) => "{$lead->agent_id}:{$lead->telefono}");
+
+        $rows = array_map(function (array $order) use ($byNumber, $leads): array {
+            $grant = $byNumber[$order['phone_number_id']] ?? null;
+            $lead = $grant === null ? null : $leads->get("{$grant->agent->id}:{$order['telefono']}");
+
+            return [
+                ...array_diff_key($order, ['phone_number_id' => true, 'telefono' => true]),
+                'contact' => $lead?->displayName() ?? $this->phone($order['telefono'], $grant),
+                'lead_id' => $lead?->id,
+                'agent' => $grant?->agent->name,
+            ];
+        }, $result['rows']);
+
+        return Inertia::render('orders/index', [
+            'orders' => $this->paginate($request, $rows, $result['total'], self::PER_PAGE),
+            'label' => $orders->label($tenant),
+            'status' => $status,
+            'statuses' => collect(Orders::STATUSES)->map(fn (string $label, string $value) => ['value' => $value, 'label' => $label])->values(),
+            'agents' => $this->agentOptions($this->grants($request->duplicate(['agent' => null]), AgentAbility::ViewConversations)),
+            'agent' => $request->integer('agent') ?: null,
+        ]);
+    }
+}

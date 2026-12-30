@@ -11,6 +11,7 @@ use App\Http\Controllers\Portal\BroadcastController;
 use App\Http\Controllers\Portal\DashboardController;
 use App\Http\Controllers\Portal\LeadController;
 use App\Http\Controllers\Portal\LeadStageController;
+use App\Http\Controllers\Portal\OrderController;
 use App\Http\Controllers\Portal\ProductController;
 use App\Http\Controllers\Portal\ProfileFieldController;
 use App\Http\Controllers\Portal\TemplateController;
@@ -65,6 +66,7 @@ Route::middleware(['auth', 'tenant'])->group(function () {
     Route::post('catalog/import', [ProductController::class, 'import'])->name('catalog.import');
     Route::post('catalog/{product}', [ProductController::class, 'update'])->whereNumber('product')->name('catalog.update');   // POST: carries files
     Route::delete('catalog/{product}', [ProductController::class, 'destroy'])->whereNumber('product')->name('catalog.destroy');
+    Route::get('orders', [OrderController::class, 'index'])->name('orders.index');
     Route::get('lead-fields', [ProfileFieldController::class, 'index'])->name('lead-fields.index');
     Route::post('lead-fields', [ProfileFieldController::class, 'store'])->name('lead-fields.store');
     Route::put('lead-fields/{field}', [ProfileFieldController::class, 'update'])->where('field', '[a-z][a-z0-9_]*')->name('lead-fields.update');

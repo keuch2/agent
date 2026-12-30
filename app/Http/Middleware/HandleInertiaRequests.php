@@ -6,6 +6,7 @@ use App\Domain\Agents\AgentAccess;
 use App\Domain\Agents\Enums\AgentAbility;
 use App\Domain\Modules\Catalog;
 use App\Domain\Modules\ModuleStore;
+use App\Domain\Modules\Orders;
 use App\Domain\Modules\ProfileFields;
 use App\Domain\Tenancy\Models\Tenant;
 use App\Domain\Tenancy\Support\SupportMode;
@@ -66,14 +67,17 @@ class HandleInertiaRequests extends Middleware
     {
         $access = app(AgentAccess::class);
         $admin = $user->can('viewAny', User::class);
-        $modules = $admin ? app(ModuleStore::class)->enabled($tenant) : [];
+        $conversations = $access->grantsWith($user, AgentAbility::ViewConversations)->isNotEmpty();
+        $enabled = $admin || $conversations ? app(ModuleStore::class)->enabled($tenant) : [];
+        $modules = $admin ? $enabled : [];
 
         return [
             'manageUsers' => $admin,
             'manageCatalog' => in_array(Catalog::MODULE, $modules, true),
             'manageLeadFields' => in_array(ProfileFields::MODULE, $modules, true),
             'viewStats' => $access->grantsWith($user, AgentAbility::ViewStats)->isNotEmpty(),
-            'viewConversations' => $access->grantsWith($user, AgentAbility::ViewConversations)->isNotEmpty(),
+            'viewConversations' => $conversations,
+            'viewOrders' => $conversations && in_array(Orders::MODULE, $enabled, true),
             'manageBroadcasts' => $access->grantsWith($user, AgentAbility::ManageBroadcasts)->isNotEmpty(),
             'viewActions' => $access->grantsWith($user, AgentAbility::ViewActions)->isNotEmpty(),
         ];

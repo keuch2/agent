@@ -4,6 +4,8 @@ import { useState } from 'react';
 import LeadController from '@/actions/App/Http/Controllers/Portal/LeadController';
 import InputError from '@/components/input-error';
 import { NativeSelect } from '@/components/native-select';
+import { OrderCard } from '@/components/portal/order-card';
+import type { Order } from '@/components/portal/order-card';
 import { ConversationThread } from '@/components/portal/conversation-thread';
 import type { Event, Message } from '@/components/portal/conversation-thread';
 import { stageClass } from '@/components/portal/funnel-dialog';
@@ -58,6 +60,7 @@ type Props = {
             url: string | null;
         } | null;
     } | null;
+    orders: { label: string; rows: Order[] } | null;
     events: Event[];
 };
 
@@ -105,6 +108,7 @@ export default function LeadShow({
     canEditContactPhone,
     messages,
     profile,
+    orders,
     events,
 }: Props) {
     const title = lead.display_name ?? lead.phone;
@@ -407,6 +411,22 @@ export default function LeadShow({
                                         />
                                     )}
                                 </dl>
+                            </div>
+                        )}
+                        {orders && orders.rows.length > 0 && (
+                            <div className="mt-4 border-t pt-3">
+                                <h3 className="text-sm font-medium">
+                                    Lo que le tomó el agente
+                                </h3>
+                                <ul className="divide-y">
+                                    {orders.rows.map((order) => (
+                                        <OrderCard
+                                            key={order.id}
+                                            order={order}
+                                            label={orders.label}
+                                        />
+                                    ))}
+                                </ul>
                             </div>
                         )}
                         {canEdit && (

@@ -193,3 +193,34 @@ it('lets the superadmin load what the shared agent knows of a business', functio
     $this->put(route('admin.agents.business.update', $this->agent), ['negocio' => 'No se guarda', 'instrucciones' => 'Solo esto.'])->assertSessionHasNoErrors();
     expect(agentModules('111')['datos'])->toBe(['instrucciones' => 'Solo esto.']);
 });
+
+it('lists the orders the agent took, only of the agents the user can see', function () {
+    $owner = DB::connection('pgsql_owner');
+    $other = agentFor($this->tenant, '222', 'Otro agente');
+    turnOn($this->tenant, 'pedidos');
+    n8nMessage('111', '595991837183', 'human', 'Quiero dos');
+    n8nContact('111', '595991837183', 'Boris');
+
+    foreach (['111' => '595991837183', '222' => '595981000111'] as $number => $phone) {
+        $owner->statement("SELECT modulos.recibir('{$number}', '{$phone}', 'a{$number}', 'text', 'quiero')");
+        $owner->statement("SELECT modulos.accion('{$number}', '{$phone}', 'armar_pedido', '{\"items\":[{\"descripcion\":\"Torta de chocolate\",\"cantidad\":2}],\"notas\":\"Para el sábado\"}')");
+        $owner->statement("UPDATE modulos.pedidos SET actualizado = now() - interval '1 minute' WHERE telefono = '{$phone}'");
+        $owner->statement("SELECT modulos.recibir('{$number}', '{$phone}', 'b{$number}', 'text', 'sí')");
+        $owner->statement("SELECT modulos.accion('{$number}', '{$phone}', 'confirmar_pedido', '{}')");
+    }
+    $owner->statement("SELECT modulos.accion('111', '595000000000', 'armar_pedido', '{\"items\":[{\"descripcion\":\"Sin confirmar\"}]}')");
+
+    $this->actingAs($this->admin)->get(route('orders.index'))->assertInertia(fn ($page) => $page->component('orders/index')
+        ->where('label', 'pedido')->has('orders.data', 2)
+        ->where('orders.data.1.number', 1)->where('orders.data.1.contact', 'Boris')->where('orders.data.1.items.0.description', 'Torta de chocolate')
+        ->where('orders.data.1.items.0.quantity', 2)->where('orders.data.1.notes', 'Para el sábado')->whereNot('orders.data.1.lead_id', null));
+    $this->get(route('orders.index', ['status' => 'borrador']))->assertInertia(fn ($page) => $page->has('orders.data', 1)->where('orders.data.0.number', null));
+    $this->get(route('dashboard'))->assertInertia(fn ($page) => $page->where('auth.can.viewOrders', true));
+
+    $lead = Lead::on(TenantContext::ADMIN_CONNECTION)->where('telefono', '595991837183')->firstOrFail();
+    $this->get(route('leads.show', $lead))->assertInertia(fn ($page) => $page->where('orders.label', 'pedido')->has('orders.rows', 1)->where('orders.rows.0.number', 1));
+
+    $this->actingAs(viewerOf($this->tenant, [$other]))->get(route('orders.index'))
+        ->assertInertia(fn ($page) => $page->has('orders.data', 1)->where('orders.data.0.number', 2));
+    $this->actingAs(tenantUser(Tenant::factory()->create()))->get(route('orders.index'))->assertNotFound();
+});

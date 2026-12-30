@@ -9,6 +9,7 @@ import {
     Megaphone,
     MessageSquareText,
     Package,
+    ShoppingCart,
     Send,
     Users,
     UsersRound,
@@ -38,6 +39,7 @@ import { index as tenantsIndex } from '@/routes/admin/tenants';
 import { index as catalogIndex } from '@/routes/catalog';
 import { index as leadFieldsIndex } from '@/routes/lead-fields';
 import { index as leadsIndex } from '@/routes/leads';
+import { index as ordersIndex } from '@/routes/orders';
 import { index as usersIndex } from '@/routes/users';
 import type { Auth, NavItem } from '@/types';
 
@@ -76,6 +78,14 @@ function navigation(auth: Auth): {
             title: 'Acciones',
             href: actionsIndex(),
             icon: ListChecks,
+        });
+    }
+
+    if (auth.can.viewOrders) {
+        items.push({
+            title: 'Pedidos',
+            href: ordersIndex(),
+            icon: ShoppingCart,
         });
     }
 
