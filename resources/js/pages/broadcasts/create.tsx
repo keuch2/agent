@@ -85,7 +85,7 @@ function TagPicker({
                         className={cn(
                             'rounded-full border px-3 py-1 text-sm transition-colors hover:bg-muted',
                             on &&
-                                'border-foreground bg-foreground text-background hover:bg-foreground/90',
+                                'border-navy bg-navy text-white hover:bg-navy-2',
                         )}
                     >
                         {tag.name}

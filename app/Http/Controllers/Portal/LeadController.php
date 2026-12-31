@@ -515,7 +515,7 @@ class LeadController extends PortalController
      * lead of the current filters (which is how the results of a broadcast
      * become a group). Only leads of agents the user may edit are touched.
      */
-    public function bulk(LeadBulkRequest $request, AgentData $data, AuditLogger $audit): RedirectResponse
+    public function bulk(LeadBulkRequest $request, AgentData $data, AuditLogger $audit, MoveLead $move): RedirectResponse
     {
         $user = $this->user($request);
         $input = (array) $request->validated('filters', []);
@@ -536,10 +536,23 @@ class LeadController extends PortalController
         }
 
         $action = $request->validated('action');
-        $ids = $query->pluck('leads.id')->all();
+        // A funnel belongs to one agent: the stage has to be of an agent this user manages.
+        $stage = $action === 'move_stage' ? LeadStage::query()->whereIn('agent_id', $grants->keys()->all())->whereKey($request->integer('stage'))->first() : null;
+        if ($action === 'move_stage' && $stage === null) {
+            throw ValidationException::withMessages(['stage' => 'Elegí una etapa del embudo.']);
+        }
+
+        $ids = array_values(array_map(intval(...), $query->pluck('leads.id')->all()));
         $tenantId = app(TenantContext::class)->idOrFail();
 
-        $message = DB::connection((new Lead)->getConnectionName())->transaction(function () use ($action, $ids, $request, $tenantId): string {
+        $message = DB::connection((new Lead)->getConnectionName())->transaction(function () use ($action, $ids, $request, $tenantId, $stage, $move, $user): string {
+            if ($stage !== null) {
+                $moved = $move->many($ids, $stage, $user);
+                $rest = count($ids) - $moved;
+
+                return "{$moved} leads pasaron a {$stage->name}.".($rest > 0 ? " Los otros {$rest} ya estaban ahí o son de otro agente." : '');
+            }
+
             if ($action === 'delete') {
                 foreach (array_chunk($ids, 1000) as $chunk) {
                     Lead::query()->whereKey($chunk)->delete();
@@ -560,7 +573,7 @@ class LeadController extends PortalController
             return $action === 'add_tag' ? count($ids).' leads etiquetados.' : 'Etiqueta quitada de '.count($ids).' leads.';
         });
 
-        $audit->record('leads.bulk_'.$action, new: ['count' => count($ids), 'tag' => $request->validated('tag'), 'filters' => array_filter($input)]);
+        $audit->record('leads.bulk_'.$action, new: ['count' => count($ids), 'tag' => $request->validated('tag'), 'stage' => $stage?->name, 'filters' => array_filter($input)]);
         Inertia::flash('toast', ['type' => 'success', 'message' => $message]);
 
         return back();

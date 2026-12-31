@@ -18,8 +18,9 @@ class LeadBulkRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'action' => ['required', Rule::in(['add_tag', 'remove_tag', 'delete'])],
-            'tag' => ['required_unless:action,delete', 'nullable', 'string', 'max:40'],
+            'action' => ['required', Rule::in(['add_tag', 'remove_tag', 'move_stage', 'delete'])],
+            'tag' => ['required_if:action,add_tag,remove_tag', 'nullable', 'string', 'max:40'],
+            'stage' => ['required_if:action,move_stage', 'nullable', 'integer'],
             'all' => ['boolean'],
             'ids' => ['required_unless:all,true', 'array', 'max:500'],
             'ids.*' => ['integer'],
@@ -32,6 +33,6 @@ class LeadBulkRequest extends FormRequest
      */
     public function attributes(): array
     {
-        return ['tag' => 'etiqueta', 'ids' => 'leads'];
+        return ['tag' => 'etiqueta', 'stage' => 'etapa', 'ids' => 'leads'];
     }
 }

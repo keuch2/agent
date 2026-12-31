@@ -27,11 +27,9 @@ export default function Login({ status, canResetPassword }: Props) {
             >
                 {({ processing, errors }) => (
                     <>
-                        <div className="grid gap-6">
+                        <div className="grid gap-4">
                             <div className="grid gap-2">
-                                <Label htmlFor="email">
-                                    Correo electrónico
-                                </Label>
+                                <Label htmlFor="email">Correo</Label>
                                 <Input
                                     id="email"
                                     type="email"
@@ -40,31 +38,18 @@ export default function Login({ status, canResetPassword }: Props) {
                                     autoFocus
                                     tabIndex={1}
                                     autoComplete="email"
-                                    placeholder="email@example.com"
                                 />
                                 <InputError message={errors.email} />
                             </div>
 
                             <div className="grid gap-2">
-                                <div className="flex items-center">
-                                    <Label htmlFor="password">Contraseña</Label>
-                                    {canResetPassword && (
-                                        <TextLink
-                                            href={request()}
-                                            className="ml-auto text-sm"
-                                            tabIndex={5}
-                                        >
-                                            ¿Olvidaste tu contraseña?
-                                        </TextLink>
-                                    )}
-                                </div>
+                                <Label htmlFor="password">Contraseña</Label>
                                 <PasswordInput
                                     id="password"
                                     name="password"
                                     required
                                     tabIndex={2}
                                     autoComplete="current-password"
-                                    placeholder="Contraseña"
                                 />
                                 <InputError message={errors.password} />
                             </div>
@@ -80,21 +65,30 @@ export default function Login({ status, canResetPassword }: Props) {
 
                             <Button
                                 type="submit"
-                                className="mt-4 w-full"
+                                className="mt-2 w-full"
                                 tabIndex={4}
                                 disabled={processing}
                                 data-test="login-button"
                             >
                                 {processing && <Spinner />}
-                                Entrar
+                                Ingresar
                             </Button>
+                            {canResetPassword && (
+                                <TextLink
+                                    href={request()}
+                                    className="mt-2 text-center"
+                                    tabIndex={5}
+                                >
+                                    ¿Olvidaste tu contraseña?
+                                </TextLink>
+                            )}
                         </div>
                     </>
                 )}
             </Form>
 
             {status && (
-                <div className="mb-4 text-center text-sm font-medium text-green-600">
+                <div className="mt-4 rounded-[10px] border border-[#b6e2d0] bg-success-bg px-4 py-3 text-center text-sm font-medium text-success">
                     {status}
                 </div>
             )}
@@ -102,7 +96,5 @@ export default function Login({ status, canResetPassword }: Props) {
     );
 }
 
-Login.layout = {
-    title: 'Entrá a tu cuenta',
-    description: 'Ingresá tu correo y contraseña para entrar',
-};
+// Like the sign-in of Mister Reports: the brand band is the heading.
+Login.layout = { title: '', description: '' };

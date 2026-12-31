@@ -1,3 +1,7 @@
+/**
+ * Title of a page or of one of its sections, in the display type of the
+ * Mister Co. design system.
+ */
 export default function Heading({
     title,
     description,
@@ -8,16 +12,14 @@ export default function Heading({
     variant?: 'default' | 'small';
 }) {
     return (
-        <header className={variant === 'small' ? '' : 'mb-8 space-y-0.5'}>
-            <h2
-                className={
-                    variant === 'small'
-                        ? 'mb-0.5 text-base font-medium'
-                        : 'text-xl font-semibold tracking-tight'
-                }
-            >
-                {title}
-            </h2>
+        <header className={variant === 'small' ? '' : 'mb-8 space-y-1'}>
+            {variant === 'small' ? (
+                <h2 className="mb-0.5 text-base font-bold">{title}</h2>
+            ) : (
+                <h1 className="text-[1.75rem] leading-tight font-extrabold">
+                    {title}
+                </h1>
+            )}
             {description && (
                 <p className="text-sm text-muted-foreground">{description}</p>
             )}

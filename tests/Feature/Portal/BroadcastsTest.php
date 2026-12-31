@@ -6,6 +6,8 @@ use App\Domain\Broadcasts\Models\BroadcastRecipient;
 use App\Domain\Broadcasts\Models\WhatsappTemplate;
 use App\Domain\Broadcasts\Support\SentimentClassifier;
 use App\Domain\Leads\Models\Lead;
+use App\Domain\Leads\Models\LeadStage;
+use App\Domain\Leads\Models\LeadStageChange;
 use App\Domain\Leads\Models\LeadTag;
 use App\Domain\Tenancy\Models\Tenant;
 use App\Domain\Tenancy\TenantContext;
@@ -22,7 +24,7 @@ beforeEach(function () {
     $this->agent = agentFor($this->tenant, PID);
     $this->admin = tenantUser($this->tenant);
     $this->other = Tenant::factory()->create();
-    agentFor($this->other, '222000222', 'Otro');
+    $this->otherAgent = agentFor($this->other, '222000222', 'Otro');
     $this->otherAdmin = tenantUser($this->other);
     $this->viewer = viewerOf($this->tenant, [$this->agent], ['can_manage_leads' => false]);
     $this->broadcaster = viewerOf($this->tenant, [$this->agent], ['can_manage_broadcasts' => true]);
@@ -121,6 +123,39 @@ it('filters leads by tag and tags or deletes them in bulk', function () {
 
     expect(asTenant($this->tenant, fn () => Lead::query()->pluck('name')->all()))->toBe(['Ana'])
         ->and($a->fresh())->not->toBeNull();
+});
+
+it('moves leads to another funnel stage in bulk and writes it in their history', function () {
+    foreach (['595981000001' => 'Ana', '595981000002' => 'Beto', '595981000003' => 'Caro'] as $telefono => $name) {
+        $this->actingAs($this->admin)->post('/leads', ['agent_id' => $this->agent->id, 'telefono' => $telefono, 'name' => $name])->assertRedirect();
+    }
+    $this->actingAs($this->otherAdmin)->post('/leads', ['agent_id' => $this->otherAgent->id, 'telefono' => '595981000009'])->assertRedirect()->assertSessionHasNoErrors();
+    [$ana, $beto, $caro] = asTenant($this->tenant, fn () => Lead::query()->orderBy('telefono')->get()->all());
+    $stages = asTenant($this->tenant, fn () => LeadStage::query()->where('agent_id', $this->agent->id)->orderBy('position')->get());
+    $foreign = asTenant($this->other, fn () => LeadStage::query()->orderBy('position')->firstOrFail());
+    $changes = fn () => asTenant($this->tenant, fn () => LeadStageChange::query()->orderBy('id')->get(['lead_id', 'from_stage', 'to_stage', 'author'])->toArray());
+
+    $this->actingAs($this->admin)->post('/leads/bulk', ['action' => 'move_stage', 'ids' => [$ana->id, $beto->id]])->assertSessionHasErrors('stage');
+    $this->post('/leads/bulk', ['action' => 'move_stage', 'stage' => $foreign->id, 'ids' => [$ana->id]])->assertSessionHasErrors('stage');
+    $this->post('/leads/bulk', ['action' => 'move_stage', 'stage' => $stages[1]->id, 'ids' => [$ana->id, $beto->id]])
+        ->assertRedirect()->assertSessionHasNoErrors()->assertInertiaFlash('toast.message', '2 leads pasaron a Contactado.');
+
+    expect($ana->fresh()->lead_stage_id)->toBe($stages[1]->id)
+        ->and($beto->fresh()->lead_stage_id)->toBe($stages[1]->id)
+        ->and($caro->fresh()->lead_stage_id)->toBe($stages[0]->id)
+        ->and($changes())->toBe([
+            ['lead_id' => $ana->id, 'from_stage' => 'Nuevo', 'to_stage' => 'Contactado', 'author' => $this->admin->name],
+            ['lead_id' => $beto->id, 'from_stage' => 'Nuevo', 'to_stage' => 'Contactado', 'author' => $this->admin->name],
+        ]);
+
+    // Every lead of the list: only the one that was somewhere else moves.
+    $this->post('/leads/bulk', ['action' => 'move_stage', 'stage' => $stages[1]->id, 'all' => true])
+        ->assertInertiaFlash('toast.message', '1 leads pasaron a Contactado. Los otros 2 ya estaban ahí o son de otro agente.');
+    expect($caro->fresh()->lead_stage_id)->toBe($stages[1]->id)->and($changes())->toHaveCount(3);
+
+    $this->actingAs($this->viewer)->post('/leads/bulk', ['action' => 'move_stage', 'stage' => $stages[0]->id, 'ids' => [$ana->id]])->assertForbidden();
+    expect($ana->fresh()->lead_stage_id)->toBe($stages[1]->id)
+        ->and(asTenant($this->other, fn () => Lead::query()->sole()->lead_stage_id))->toBe($foreign->id);
 });
 
 it('brings a deleted lead back when the contact writes again', function () {

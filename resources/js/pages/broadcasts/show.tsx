@@ -82,9 +82,7 @@ function Tile({
         <div className="rounded-xl border bg-card p-4" title={hint}>
             <dt className="text-sm text-muted-foreground">{label}</dt>
             <dd className="mt-1 flex items-baseline gap-2">
-                <span className="text-2xl font-semibold tabular-nums">
-                    {formatNumber(value)}
-                </span>
+                <span className="cifra text-2xl">{formatNumber(value)}</span>
                 {total !== undefined && total > 0 && (
                     <span className="text-sm text-muted-foreground tabular-nums">
                         {formatPercent(value, total)}
@@ -278,7 +276,7 @@ export default function BroadcastShow({
                                     className={cn(
                                         'rounded-full border px-3 py-1 text-sm transition-colors hover:bg-muted',
                                         filters.result === key &&
-                                            'border-foreground bg-foreground text-background hover:bg-foreground/90',
+                                            'border-navy bg-navy text-white hover:bg-navy-2',
                                     )}
                                 >
                                     {label}{' '}

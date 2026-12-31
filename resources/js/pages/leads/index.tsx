@@ -743,7 +743,7 @@ export default function LeadsIndex({
                                     className={cn(
                                         'rounded-full border px-3 py-1 text-sm transition-colors hover:bg-muted',
                                         on &&
-                                            'border-foreground bg-foreground text-background hover:bg-foreground/90',
+                                            'border-navy bg-navy text-white hover:bg-navy-2',
                                     )}
                                 >
                                     {tag.name}{' '}
@@ -829,7 +829,7 @@ export default function LeadsIndex({
                                 className={cn(
                                     'rounded-full border px-3 py-1 text-sm transition-colors hover:bg-muted',
                                     filters.stage === null &&
-                                        'border-foreground bg-foreground text-background hover:bg-foreground/90',
+                                        'border-navy bg-navy text-white hover:bg-navy-2',
                                 )}
                             >
                                 Todos{' '}
@@ -849,7 +849,7 @@ export default function LeadsIndex({
                                     className={cn(
                                         'rounded-full border px-3 py-1 text-sm transition-colors hover:bg-muted',
                                         filters.stage === stage.id &&
-                                            'border-foreground bg-foreground text-background hover:bg-foreground/90',
+                                            'border-navy bg-navy text-white hover:bg-navy-2',
                                     )}
                                 >
                                     {stage.name}{' '}
@@ -945,6 +945,7 @@ export default function LeadsIndex({
                                                 tags: filters.tags.join(','),
                                             }}
                                             tags={tagNames}
+                                            stages={funnelAgent ? funnel : []}
                                             onDone={clearSelection}
                                         />
                                         <button
@@ -1050,7 +1051,7 @@ export default function LeadsIndex({
                                                     </Badge>
                                                 )}
                                                 {row.handed_over && (
-                                                    <Badge variant="secondary">
+                                                    <Badge variant="warning">
                                                         Derivado
                                                     </Badge>
                                                 )}

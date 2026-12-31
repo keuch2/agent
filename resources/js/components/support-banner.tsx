@@ -11,7 +11,7 @@ export function SupportBanner() {
     }
 
     return (
-        <div className="flex flex-wrap items-center justify-between gap-2 bg-amber-100 px-4 py-2 text-sm text-amber-950 dark:bg-amber-950 dark:text-amber-100">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#f0dc8c] bg-warning-bg px-4 py-2.5 text-sm text-warning md:px-6">
             <span className="flex items-center gap-2">
                 <LifeBuoy className="size-4" />
                 Modo soporte en <strong>{auth.support.name}</strong>. Tus

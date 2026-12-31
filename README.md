@@ -55,6 +55,10 @@ Se sirve desde la raíz de su propio host (Inertia y Wayfinder generan URLs abso
 
 Usuarios demo (contraseña `password`): `superadmin@misterco.test`, `admin@demo.test`, `lector@demo.test`, `admin@otra.test`.
 
+## Diseño
+
+El portal usa el sistema de diseño de Mister Co., el mismo que Mister Reports: banda navy arriba, riel navy a la izquierda, títulos en Montserrat, texto en Hanken Grotesk y botones píldora con el azul eléctrico como acción principal. La fuente de verdad de colores y componentes es `public/css/app.css` del proyecto Mister Reports; acá están volcados en `resources/css/app.css`. Solo hay modo claro.
+
 ## Multiempresa y accesos
 
 - Una sola base; toda tabla de negocio tiene `tenant_id` y usa el trait `BelongsToTenant`.

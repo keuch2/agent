@@ -32,8 +32,8 @@ type Props = {
 };
 
 const statusVariant = {
-    active: 'default',
-    testing: 'secondary',
+    active: 'success',
+    testing: 'warning',
     inactive: 'outline',
 } as const;
 

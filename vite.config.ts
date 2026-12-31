@@ -12,9 +12,13 @@ export default defineConfig({
         laravel({
             input: ['resources/css/app.css', 'resources/js/app.tsx'],
             refresh: true,
+            // Tipografías del sistema de diseño de Mister Co. (las mismas que Mister Reports).
             fonts: [
-                bunny('Instrument Sans', {
-                    weights: [400, 500, 600],
+                bunny('Hanken Grotesk', {
+                    weights: [400, 500, 600, 700],
+                }),
+                bunny('Montserrat', {
+                    weights: [600, 700, 800],
                 }),
             ],
         }),

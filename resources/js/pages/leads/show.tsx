@@ -419,7 +419,7 @@ export default function LeadShow({
                                             rows={5}
                                             maxLength={5000}
                                             defaultValue={lead.notes ?? ''}
-                                            className="w-full rounded-md border border-input bg-transparent px-3 py-2 text-base shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 md:text-sm dark:bg-input/30"
+                                            className="w-full rounded-[10px] border border-input bg-background px-3 py-2 text-base outline-none focus-visible:border-electric focus-visible:ring-[3px] focus-visible:ring-electric/25 disabled:cursor-not-allowed disabled:opacity-50 md:text-[0.95rem]"
                                         />
                                     </Field>
                                     {canEdit ? (

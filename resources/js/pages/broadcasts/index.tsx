@@ -119,7 +119,7 @@ export default function BroadcastsIndex({
                                         })}
                                         className="flex h-full flex-col gap-1 rounded-xl border bg-card p-4 transition-colors hover:bg-muted/40"
                                     >
-                                        <span className="text-2xl font-semibold tabular-nums">
+                                        <span className="cifra text-2xl">
                                             {formatNumber(group.count)}
                                         </span>
                                         <span className="text-sm">

@@ -186,7 +186,7 @@ export function ConversationThread({
                                             className={cn(
                                                 'max-w-[85%] rounded-2xl px-4 py-2 text-sm shadow-xs sm:max-w-[70%]',
                                                 item.message.author === 'agent'
-                                                    ? 'rounded-br-sm bg-primary text-primary-foreground'
+                                                    ? 'rounded-br-sm bg-navy text-white'
                                                     : 'rounded-bl-sm border bg-card',
                                             )}
                                         >

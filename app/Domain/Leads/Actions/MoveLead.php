@@ -34,6 +34,45 @@ final class MoveLead
     }
 
     /**
+     * Moves many leads to a stage, each with its history line. Only leads of
+     * the stage's agent that are not there already; returns how many moved.
+     *
+     * @param  list<int>  $ids
+     */
+    public function many(array $ids, LeadStage $to, User $user): int
+    {
+        $names = LeadStage::query()->where('agent_id', $to->agent_id)->pluck('name', 'id');
+        $at = CarbonImmutable::now()->utc();
+        $moved = 0;
+
+        foreach (array_chunk($ids, 500) as $chunk) {
+            $leads = Lead::query()->whereKey($chunk)->where('agent_id', $to->agent_id)
+                ->where(fn ($q) => $q->whereNull('lead_stage_id')->orWhere('lead_stage_id', '!=', $to->id))
+                ->get(['id', 'tenant_id', 'lead_stage_id']);
+
+            if ($leads->isEmpty()) {
+                continue;
+            }
+
+            Lead::query()->whereKey($leads->modelKeys())->update(['lead_stage_id' => $to->id]);
+            LeadStageChange::query()->insert($leads->map(fn (Lead $lead): array => [
+                'tenant_id' => $lead->tenant_id,
+                'lead_id' => $lead->id,
+                'from_stage' => $lead->lead_stage_id === null ? null : ($names[$lead->lead_stage_id] ?? null),
+                'to_stage' => $to->name,
+                'to_kind' => $to->kind->value,
+                'user_id' => $user->id,
+                'author' => $user->name,
+                'note' => null,
+                'created_at' => $at,
+            ])->all());
+            $moved += $leads->count();
+        }
+
+        return $moved;
+    }
+
+    /**
      * Writes the history line of a change that was already saved.
      */
     public function record(Lead $lead, ?string $from, LeadStage $to, ?User $user, ?string $note = null, ?CarbonInterface $at = null): void

@@ -111,9 +111,7 @@ function Kpi({
             )}
         >
             <span className="text-sm text-muted-foreground">{label}</span>
-            <span className="text-2xl font-semibold tracking-tight tabular-nums">
-                {value}
-            </span>
+            <span className="cifra text-2xl">{value}</span>
             <span className="flex min-h-4 flex-wrap items-center gap-2 text-xs text-muted-foreground">
                 {current !== undefined && previous !== undefined && (
                     <Delta current={current} previous={previous} />

@@ -52,7 +52,7 @@ export function CreditsCard({ credits }: { credits: Credits }) {
             </div>
 
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                <span className="text-2xl font-semibold tracking-tight tabular-nums">
+                <span className="cifra text-2xl">
                     {formatCredits(used)}
                     {limit !== null && (
                         <span className="text-base font-normal text-muted-foreground">

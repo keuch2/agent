@@ -1,36 +1,51 @@
 import { Link } from '@inertiajs/react';
-import AppLogoIcon from '@/components/app-logo-icon';
 import { home } from '@/routes';
 import type { AuthLayoutProps } from '@/types';
 
+/**
+ * Sign-in screens: the card of the Mister Co. design system, with the navy
+ * brand band on top (`.auth-card` in Mister Reports).
+ */
 export default function AuthSimpleLayout({
     children,
     title,
     description,
 }: AuthLayoutProps) {
     return (
-        <div className="flex min-h-svh flex-col items-center justify-center gap-6 bg-background p-6 md:p-10">
-            <div className="w-full max-w-sm">
-                <div className="flex flex-col gap-8">
-                    <div className="flex flex-col items-center gap-4">
-                        <Link
-                            href={home()}
-                            className="flex flex-col items-center gap-2 font-medium"
-                        >
-                            <div className="mb-1 flex items-center justify-center">
-                                <AppLogoIcon className="h-11" />
-                            </div>
-                            <span className="sr-only">{title}</span>
+        <div className="grid min-h-svh place-items-center bg-page p-4">
+            <div className="w-full max-w-[420px]">
+                <div className="overflow-hidden rounded-2xl bg-card shadow-md">
+                    <div className="bg-navy px-8 pt-7 pb-6 text-center">
+                        <Link href={home()} className="inline-block">
+                            <img
+                                src="/images/mister-co-blanco.png"
+                                alt="Mister Co."
+                                width={228}
+                                height={51}
+                                className="mx-auto h-[34px] w-auto"
+                            />
                         </Link>
-
-                        <div className="space-y-2 text-center">
-                            <h1 className="text-xl font-medium">{title}</h1>
-                            <p className="text-center text-sm text-muted-foreground">
-                                {description}
-                            </p>
-                        </div>
+                        <p className="mt-3 text-sm text-on-navy-muted">
+                            Plataforma de Agentes
+                        </p>
                     </div>
-                    {children}
+                    <div className="px-8 pt-7 pb-10">
+                        {title && (
+                            <div className="mb-6 space-y-1 text-center">
+                                <h1 className="text-lg font-bold">{title}</h1>
+                                {description && (
+                                    <p className="text-sm text-muted-foreground">
+                                        {description}
+                                    </p>
+                                )}
+                            </div>
+                        )}
+                        {children}
+                        <p className="mt-6 text-center text-sm text-muted-foreground">
+                            © {new Date().getFullYear()} Mister Co. ·
+                            mister.com.py
+                        </p>
+                    </div>
                 </div>
             </div>
         </div>

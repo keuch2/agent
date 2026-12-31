@@ -29,7 +29,7 @@ type Paginated<T> = {
 
 const statusVariant = {
     onboarding: 'secondary',
-    active: 'default',
+    active: 'success',
     suspended: 'destructive',
 } as const;
 

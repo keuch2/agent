@@ -275,8 +275,8 @@ export function FunnelDialog({
 /** Badge colors of a stage by kind. */
 export function stageClass(kind: StageKind): string {
     return kind === 'won'
-        ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+        ? 'border-transparent bg-success-bg text-success'
         : kind === 'lost'
-          ? 'border-muted-foreground/30 bg-muted text-muted-foreground'
-          : 'border-chart-1/40 bg-chart-1/10 text-foreground';
+          ? 'border-transparent bg-muted text-muted-foreground'
+          : 'border-transparent bg-[#e4e7fa] text-navy';
 }

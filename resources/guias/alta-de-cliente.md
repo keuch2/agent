@@ -194,6 +194,7 @@ Con cualquier módulo activo, además, un aviso que Meta manda dos veces se resp
 - **Etapas:** cada agente tiene su embudo, que el administrador de la empresa edita en Leads → *Editar embudo*. Con CRM activo, un agente que todavía no tenía embudo nace con: Nuevo, Calificado, Pedido tomado, Derivado, Vendido y No concretado. En cada etapa en curso se elige qué lleva un lead ahí: que el agente lo califique (tiene todos los datos obligatorios), le tome un pedido o lo derive. **Un agente que ya tenía embudo conserva el suyo**: hay que entrar a *Editar embudo* y elegirlo en cada etapa, o no se mueve nada solo.
 - **Cómo se mueve:** el portal lee los eventos de n8n (`calificado`, `pedido_tomado`, `aviso_email`) cuando alguien abre Leads o Pedidos, cada evento una sola vez. Un lead solo avanza; uno cerrado (vendido o no concretado) se reabre si el agente le toma otro pedido o lo deriva de nuevo.
 - **Historial:** cada cambio de etapa queda con fecha, autor ("Agente" o el nombre del usuario) y nota. Se guarda siempre; se muestra en la ficha del lead con CRM activo.
+- **Cambiar la etapa de varios leads:** en Leads, tildar los leads (o "Seleccionar los N de este filtro") y tocar **Cambiar etapa**. Cada uno queda con el cambio en su historial. No hace falta el módulo CRM. Aparece cuando la lista es de un solo agente, porque cada agente tiene su embudo.
 - **Venta:** arriba de todo en la ficha del lead, **Marcar venta** pide el monto (en la moneda de la empresa) y pasa el lead a la etapa ganada; un lead puede tener varias ventas. **No se concretó** pide el motivo. Hace falta el permiso "Editar leads".
 - **Responsable:** con Reparto, el lead queda a nombre del usuario del portal vinculado al vendedor asignado (campo *Usuario del portal* del vendedor).
 - **Rol Vendedor:** en Usuarios. Como el Lector, ve solo los agentes que se le asignan; por agente se puede tildar **Solo los leads de los que es responsable**: entonces ve únicamente sus leads, sus conversaciones y sus pedidos (también al exportar), no puede pasarle un lead a otro, y no ve acciones, estadísticas ni difusiones de ese agente. El rol se crea con el `RoleSeeder`, que el deploy del portal ya corre.
@@ -256,7 +257,12 @@ El agente común usa una sola credencial de WhatsApp ("WhatsApp Mister Co."), co
 
 ### Preparar un agente existente
 
-`python3 bin/parche-modulos.py EXPORT.json` (idempotente) sobre un export, después importar y publicar. No aplicarlo a los agentes de Mister Co.: el script los rechaza.
+`python3 bin/parche-modulos.py EXPORT.json` (idempotente) sobre un export, después importar y publicar. El agente de Facebook e Instagram de Mister Co. no se conecta: el script lo rechaza.
+
+Dos cosas del agente se conservan cuando lo atiende el motor:
+
+- **El aviso al equipo por WhatsApp.** En el motor es por cliente: lo manda solo si *Datos del cliente* trae `aviso_whatsapp` en `true` (plantilla `aviso_derivacion`, al número de `whatsapp_derivacion`). A un agente que ya avisaba, porque tiene activado el nodo *Avisar por WhatsApp*, el parche le agrega ese dato. Para apagarlo después: ponerlo en `false` ahí y desactivar el nodo, que es el que usa el agente cuando no pasa por el motor.
+- **El modo administrador** (sección 6). Si el agente lo tiene, el parche lo vuelve a acomodar para que conviva con los módulos.
 
 ### Primera puesta en producción (hecha el 2026-12-30)
 
@@ -312,7 +318,7 @@ Meta solo permite texto libre hacia un número que le escribió al agente en las
 
 Los parámetros se limpian (sin saltos de línea ni espacios repetidos) porque Meta rechaza el envío si los tienen. Cada aviso es un mensaje de plantilla de utilidad y Meta lo cobra.
 
-## 6. Modo administrador (agentes sin módulos)
+## 6. Modo administrador
 
 Un número de WhatsApp dado de alta como administrador de un agente deja de ser un cliente para ese agente. Lo atiende un asistente interno (`workflows/administrador.json`, ID `AdminAgente00001`, generado con `bin/generar-administrador.py`), que lo trata por su nombre, no le ofrece servicios y no lo deriva. En producción lo tiene el agente de WhatsApp de Mister Co. desde el 2026-12-30.
 
@@ -334,9 +340,9 @@ SELECT administracion.alta('PHONE_NUMBER_ID', '5959XXXXXXXX', 'Nombre');
 SELECT administracion.baja('PHONE_NUMBER_ID', '5959XXXXXXXX');
 ```
 
-**Cómo está hecho:** `bin/parche-administrador.py` agrega al agente, después de *Datos del cliente*, la consulta `administracion.consultar()` (nodo *Consultar administrador*). Si quien escribe es administrador, el mensaje va a *Atender administrador* y no pasa por el resto del agente; si no lo es, o si la consulta falla, sigue por *Seguir como cliente* exactamente como antes. Todo lo que el asistente puede hacer está en `administracion.ejecutar()` (`deploy/administrador-schema.sql`): una acción nueva se agrega ahí y en `HERRAMIENTA` de `bin/generar-administrador.py`. Meta firma cada aviso y n8n descarta los que no traen la firma, así que el número de quien escribe no se puede falsificar.
+**Cómo está hecho:** `bin/parche-administrador.py` agrega al agente la consulta `administracion.consultar()` (nodo *Consultar administrador*). Si quien escribe es administrador, el mensaje va a *Atender administrador* y no pasa por el resto del agente; si no lo es, o si la consulta falla, sigue por *Seguir como cliente* exactamente como antes. En un agente sin módulos la consulta va después de *Datos del cliente*. En uno con módulos va primero, sobre el mensaje tal como llega de Meta, para que el mensaje de un administrador no pase por *Preparar mensaje*: no espera a que se junten mensajes, no toma el turno, no se transcribe y no queda anotado en los módulos. Los dos parches se pueden aplicar en cualquier orden: `bin/parche-modulos.py` vuelve a correr este cuando el agente ya lo tenía. Todo lo que el asistente puede hacer está en `administracion.ejecutar()` (`deploy/administrador-schema.sql`): una acción nueva se agrega ahí y en `HERRAMIENTA` de `bin/generar-administrador.py`. Meta firma cada aviso y n8n descarta los que no traen la firma, así que el número de quien escribe no se puede falsificar.
 
-**Límites:** solo mensajes de texto; solo agentes sin módulos (el parche rechaza los que tienen *Consultar módulos*); las órdenes son pausar y reactivar. Lo demás (textos del agente, horarios, usuarios) se sigue cambiando en el editor o en el portal.
+**Límites:** solo mensajes de texto (un audio suyo no se transcribe, aunque la empresa tenga el módulo Audios); las órdenes son pausar y reactivar. Lo demás (textos del agente, horarios, usuarios) se sigue cambiando en el editor o en el portal.
 
 **Ponerlo en otro agente:**
 
@@ -345,7 +351,7 @@ SELECT administracion.baja('PHONE_NUMBER_ID', '5959XXXXXXXX');
 3. Exportar el agente, aplicarle `bin/parche-administrador.py` en la Mac, importarlo y publicarlo. Con n8n detenido mientras se importa y se publica no se pierde ningún mensaje: Meta reintenta los avisos que no pudo entregar.
 4. Dar de alta al administrador con `administracion.alta()`.
 
-Prueba: `PRUEBAS_ID=11 python3 pruebas/administrador.py` (con `--agente EXPORT.json`, sobre un export de producción).
+Prueba: `PRUEBAS_ID=11 python3 pruebas/administrador.py` para un agente sin módulos; con `--modulos`, para uno conectado al motor (primero sin módulos activos, que tiene que dar lo mismo, y después con Mensajes seguidos y Audios); con `--agente EXPORT.json`, sobre un export de producción.
 
 En Mister Co. se puso el 2026-12-30 con n8n detenido 25 segundos. Respaldo previo en el servidor: `/root/respaldo-pre-administrador-20261230-1852/` (el agente como estaba y la base `agentes`).
 

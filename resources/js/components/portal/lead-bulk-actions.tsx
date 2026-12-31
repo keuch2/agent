@@ -1,5 +1,5 @@
 import { router } from '@inertiajs/react';
-import { Tag, Tags, Trash2 } from 'lucide-react';
+import { ArrowRightLeft, Tag, Tags, Trash2 } from 'lucide-react';
 import { useId, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import {
@@ -11,36 +11,43 @@ import {
     DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { NativeSelect } from '@/components/native-select';
 import { formatNumber } from '@/lib/format';
 import { bulk } from '@/routes/leads';
 
-type Action = 'add_tag' | 'remove_tag' | 'delete';
+type Action = 'add_tag' | 'remove_tag' | 'move_stage' | 'delete';
 
 const TITLES: Record<Action, string> = {
     add_tag: 'Etiquetar',
     remove_tag: 'Quitar una etiqueta',
+    move_stage: 'Cambiar de etapa',
     delete: 'Borrar leads',
 };
 
 /**
- * Tag, untag or delete a group of leads: the given IDs, or (ids = null)
- * every lead that matches `filters`, the same ones the leads list uses.
+ * Tag, untag, move to a funnel stage or delete a group of leads: the given
+ * IDs, or (ids = null) every lead that matches `filters`, the same ones the
+ * leads list uses. `stages` is the funnel of the agent being listed; without
+ * it (leads of several agents) there is no stage to move them to.
  */
 export function LeadBulkActions({
     ids,
     filters,
     count,
     tags,
+    stages = [],
     onDone,
 }: {
     ids: number[] | null;
     filters: Record<string, string | number | null | undefined>;
     count: number;
     tags: string[];
+    stages?: { id: number; name: string }[];
     onDone?: () => void;
 }) {
     const [action, setAction] = useState<Action | null>(null);
     const [tag, setTag] = useState('');
+    const [stage, setStage] = useState('');
     const [processing, setProcessing] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const listId = useId();
@@ -48,6 +55,7 @@ export function LeadBulkActions({
     const close = () => {
         setAction(null);
         setTag('');
+        setStage('');
         setError(null);
     };
 
@@ -56,7 +64,11 @@ export function LeadBulkActions({
             bulk.url(),
             {
                 action,
-                tag: action === 'delete' ? null : tag,
+                tag:
+                    action === 'add_tag' || action === 'remove_tag'
+                        ? tag
+                        : null,
+                stage: action === 'move_stage' ? Number(stage) : null,
                 all: ids === null,
                 ids: ids ?? [],
                 filters: Object.fromEntries(
@@ -100,6 +112,16 @@ export function LeadBulkActions({
                 >
                     <Tags /> Quitar etiqueta
                 </Button>
+                {stages.length > 0 && (
+                    <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={disabled}
+                        onClick={() => setAction('move_stage')}
+                    >
+                        <ArrowRightLeft /> Cambiar etapa
+                    </Button>
+                )}
                 <Button
                     size="sm"
                     variant="outline"
@@ -125,11 +147,25 @@ export function LeadBulkActions({
                                 ? 'Los leads dejan de aparecer en la lista y en las difusiones. Sus conversaciones no se borran: si alguno vuelve a escribirle al agente, reaparece.'
                                 : action === 'add_tag'
                                   ? 'Elegí una etiqueta existente o escribí una nueva. Después podés filtrar por ella o usarla en una difusión.'
-                                  : 'La etiqueta se quita de estos leads; no se borra.'}
+                                  : action === 'move_stage'
+                                    ? 'Todos pasan a la etapa que elijas. El cambio queda en el historial de cada lead.'
+                                    : 'La etiqueta se quita de estos leads; no se borra.'}
                         </DialogDescription>
                     </DialogHeader>
 
-                    {action !== 'delete' && (
+                    {action === 'move_stage' && (
+                        <NativeSelect
+                            aria-label="Etapa"
+                            value={stage}
+                            placeholder="Elegí la etapa"
+                            options={stages.map((s) => ({
+                                value: s.id,
+                                label: s.name,
+                            }))}
+                            onChange={(event) => setStage(event.target.value)}
+                        />
+                    )}
+                    {(action === 'add_tag' || action === 'remove_tag') && (
                         <>
                             <Input
                                 value={tag}
@@ -170,7 +206,9 @@ export function LeadBulkActions({
                             }
                             disabled={
                                 processing ||
-                                (action !== 'delete' && tag.trim() === '')
+                                (action === 'move_stage'
+                                    ? stage === ''
+                                    : action !== 'delete' && tag.trim() === '')
                             }
                             onClick={run}
                         >
@@ -178,7 +216,9 @@ export function LeadBulkActions({
                                 ? `Borrar ${leads}`
                                 : action === 'add_tag'
                                   ? `Etiquetar ${leads}`
-                                  : 'Quitar etiqueta'}
+                                  : action === 'move_stage'
+                                    ? `Mover ${leads}`
+                                    : 'Quitar etiqueta'}
                         </Button>
                     </DialogFooter>
                 </DialogContent>
