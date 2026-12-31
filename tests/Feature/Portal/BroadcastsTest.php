@@ -96,6 +96,7 @@ it('creates a lead by hand with a normalized WhatsApp number and tags', function
 
     $lead = asTenant($this->tenant, fn () => Lead::query()->with('tags')->sole());
     expect($lead->telefono)->toBe('595981123456')
+        ->and($lead->contact_phone)->toBe('+595 981 123 456')
         ->and($lead->source)->toBe('manual')
         ->and($lead->lead_stage_id)->not->toBeNull()
         ->and($lead->tags->pluck('name')->all())->toBe(['Asunción', 'VIP']);
@@ -395,6 +396,7 @@ it('imports leads from a CSV without overwriting what the team loaded', function
         ->and($leads['595981000001']->tags->pluck('name')->all())->toBe(['Feria', 'Importados', 'VIP'])
         ->and($leads['595981000002']->name)->toBe('Beto Núñez')
         ->and($leads['595981000002']->email)->toBeNull()
+        ->and($leads['595981000002']->contact_phone)->toBe('+595 981 000 002')
         ->and($leads['595981000002']->source)->toBe('manual')
         ->and($leads['595981000002']->lead_stage_id)->not->toBeNull()
         ->and($leads['595981000005']->name)->toBe('Borrado');

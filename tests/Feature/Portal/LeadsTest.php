@@ -72,6 +72,53 @@ it('keeps what the team filled in when the conversation goes on', function () {
         ->and($lead->last_message_at?->utc()->toIso8601String())->toBe($at->utc()->toIso8601String());
 });
 
+it('fills the card of a new lead with the WhatsApp name and number, and leaves what the team changed', function () {
+    n8nMessage('111', 'fb-27123456789', 'human', 'Hola desde Facebook');
+    n8nMessage('111', '5491122334455', 'human', 'Hola desde Argentina');
+    $admin = tenantUser($this->tenant);
+    $this->actingAs($admin)->get(route('leads.index'));
+
+    expect(leadOf('595991837183')->name)->toBe('Boris')
+        ->and(leadOf('595991837183')->contact_phone)->toBe('+595 991 837 183')
+        ->and(leadOf('5491122334455')->contact_phone)->toBe('+5491122334455')
+        ->and(leadOf('5491122334455')->name)->toBeNull()
+        ->and(leadOf('fb-27123456789')->contact_phone)->toBeNull();
+
+    $this->actingAs($admin)
+        ->get(route('leads.show', leadOf('595991837183')))
+        ->assertInertia(fn ($page) => $page->where('lead.name', 'Boris')->where('lead.contact_phone', '+595 991 837 183'));
+
+    // Who has the phone masked does not get it through the card.
+    $this->actingAs(viewerOf($this->tenant, [$this->agent], ['can_view_full_phone' => false]))
+        ->get(route('leads.show', leadOf('595991837183')))
+        ->assertInertia(fn ($page) => $page->where('lead.phone', '+595 991 ••• 183')->where('lead.contact_phone', null));
+
+    // The team writes another phone on one card and empties another: the next messages change neither.
+    $leads = DB::connection(TenantContext::ADMIN_CONNECTION)->table('leads');
+    (clone $leads)->where('telefono', '595991837183')->update(['contact_phone' => '021 555 000']);
+    (clone $leads)->where('telefono', '5491122334455')->update(['contact_phone' => null]);
+    $at = now()->startOfSecond()->toIso8601String();
+    n8nMessage('111', '595991837183', 'human', 'Sigo acá', $at);
+    n8nMessage('111', '5491122334455', 'human', 'Yo también', $at);
+    // The name of the profile arrives after the lead was created: it becomes the name of the card.
+    n8nContact('111', '5491122334455', 'Caro');
+
+    $this->actingAs($admin)->get(route('leads.index'));
+
+    expect(leadOf('595991837183')->contact_phone)->toBe('021 555 000')
+        ->and(leadOf('5491122334455')->contact_phone)->toBeNull()
+        ->and(leadOf('5491122334455')->name)->toBe('Caro')
+        ->and(leadOf('5491122334455')->message_count)->toBe(2);
+
+    // The team empties the name: the profile name does not come back as the name.
+    (clone $leads)->where('telefono', '5491122334455')->update(['name' => null]);
+    n8nMessage('111', '5491122334455', 'human', 'Otra consulta', $at);
+    $this->actingAs($admin)->get(route('leads.index'));
+
+    expect(leadOf('5491122334455')->name)->toBeNull()
+        ->and(leadOf('5491122334455')->profile_name)->toBe('Caro');
+});
+
 it('reads again only the conversations with new messages, until a full resync is asked for', function () {
     $admin = tenantUser($this->tenant);
     $this->actingAs($admin)->get(route('leads.index'));
@@ -233,7 +280,7 @@ it('lets viewers edit leads only with that permission, and never the masked phon
         ->put(route('leads.update', $lead), ['lead_stage_id' => $lead->lead_stage_id, 'name' => 'Boris', 'contact_phone' => '123'])
         ->assertSessionHasNoErrors();
 
-    expect(leadOf('595991837183')->contact_phone)->toBeNull();
+    expect(leadOf('595991837183')->contact_phone)->toBe('+595 991 837 183');
 });
 
 it('lets tenant admins edit the funnel of an agent, moving leads of removed stages to the first one', function () {
@@ -279,6 +326,7 @@ it('exports leads and conversations as CSV only with the export permission', fun
 
     $leads = $this->actingAs($viewer)->get(route('leads.export'))->assertOk()->streamedContent();
     expect($leads)->toContain('Boris')->toContain('+595 991 ••• 183')->toContain('Nuevo')
+        ->not->toContain('837 183')
         ->not->toContain('595971222333');
 
     $csv = $this->actingAs($viewer)->get(route('leads.export-conversations', ['days' => 365]))->assertOk()->streamedContent();

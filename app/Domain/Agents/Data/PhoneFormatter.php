@@ -49,6 +49,15 @@ final class PhoneFormatter
     }
 
     /**
+     * The WhatsApp number of a contact as the phone of its card. Null for
+     * Facebook and Instagram contacts, which have no phone.
+     */
+    public static function contactPhone(string $contact): ?string
+    {
+        return ctype_digit($contact) ? self::format($contact, true) : null;
+    }
+
+    /**
      * A phone typed by a person as WhatsApp expects it: digits with the
      * country code, no "+". A local Paraguayan mobile ("0981 123 456") gets
      * its 595. Null if it cannot be a phone number.

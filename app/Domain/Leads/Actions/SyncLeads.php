@@ -3,6 +3,7 @@
 namespace App\Domain\Leads\Actions;
 
 use App\Domain\Agents\Data\AgentData;
+use App\Domain\Agents\Data\PhoneFormatter;
 use App\Domain\Agents\Models\Agent;
 use App\Domain\Leads\Models\Lead;
 use Illuminate\Support\Collection;
@@ -11,9 +12,11 @@ use Illuminate\Support\Facades\DB;
 /**
  * Turns every contact of the agents into a lead and refreshes what comes from
  * n8n (profile name, first and last message, count, handover). New leads
- * enter the agent's first stage with the profile name as their name. What
- * the team filled in is never touched. A lead the team deleted comes back
- * when the contact has a message newer than the deletion.
+ * enter the agent's first stage with the profile name as their name and the
+ * WhatsApp number as their contact phone. A profile name that arrives later
+ * becomes the name of a lead that had none. What the team filled in is never
+ * touched. A lead the team deleted comes back when the contact has a message
+ * newer than the deletion.
  *
  * It runs before the leads are listed or opened, so it needs no scheduler:
  * the n8n memory is the source of truth and this only copies a summary.
@@ -107,11 +110,11 @@ final class SyncLeads
         $now = now()->toIso8601String();
 
         foreach ($rows as $row) {
-            $values[] = '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)';
+            $values[] = '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)';
             array_push(
                 $bindings,
                 $row['tenant_id'], $row['agent_id'], $row['telefono'], $entry[$row['agent_id']] ?? null,
-                $row['profile_name'], $row['profile_name'], $row['conversation_id'],
+                $row['profile_name'], PhoneFormatter::contactPhone($row['telefono']), $row['profile_name'], $row['conversation_id'],
                 $row['first_message_at'], $row['last_message_at'], $row['message_count'],
                 $row['handed_over'] ? 'true' : 'false', $now, $now,
             );
@@ -119,11 +122,12 @@ final class SyncLeads
 
         // Only rows that changed are written, so listing leads stays cheap.
         DB::connection((new Lead)->getConnectionName())->statement('
-            INSERT INTO leads (tenant_id, agent_id, telefono, lead_stage_id, name, profile_name, conversation_id,
+            INSERT INTO leads (tenant_id, agent_id, telefono, lead_stage_id, name, contact_phone, profile_name, conversation_id,
                                first_message_at, last_message_at, message_count, handed_over, created_at, updated_at)
             VALUES '.implode(', ', $values).'
             ON CONFLICT (agent_id, telefono) DO UPDATE
-               SET profile_name = COALESCE(EXCLUDED.profile_name, leads.profile_name),
+               SET name = CASE WHEN leads.name IS NULL AND leads.profile_name IS NULL THEN EXCLUDED.profile_name ELSE leads.name END,
+                   profile_name = COALESCE(EXCLUDED.profile_name, leads.profile_name),
                    conversation_id = EXCLUDED.conversation_id,
                    first_message_at = EXCLUDED.first_message_at,
                    last_message_at = EXCLUDED.last_message_at,

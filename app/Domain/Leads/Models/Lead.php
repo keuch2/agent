@@ -2,6 +2,7 @@
 
 namespace App\Domain\Leads\Models;
 
+use App\Domain\Agents\Data\PhoneFormatter;
 use App\Domain\Agents\Models\Agent;
 use App\Domain\Tenancy\Concerns\BelongsToTenant;
 use App\Models\User;
@@ -16,6 +17,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
  * A contact of an agent, as a CRM card. Created by SyncLeads from the n8n
  * memory (one per agent and contact) or by hand; the team fills in the rest
  * and classifies it with tags. A deleted lead comes back if it writes again.
+ * A new lead starts with its WhatsApp number as contact phone.
  *
  * @property int $id
  * @property int $tenant_id
@@ -48,6 +50,15 @@ class Lead extends Model
 
     /** Fields the team edits, in the order of the card. */
     public const array EDITABLE = ['name', 'email', 'contact_phone', 'company', 'interest', 'notes', 'next_follow_up_on', 'lead_stage_id', 'owner_id'];
+
+    protected static function booted(): void
+    {
+        static::creating(function (Lead $lead): void {
+            if (blank($lead->contact_phone)) {
+                $lead->contact_phone = PhoneFormatter::contactPhone($lead->telefono);
+            }
+        });
+    }
 
     protected function casts(): array
     {

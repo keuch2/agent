@@ -293,7 +293,8 @@ it('defines the follow-up steps and imports past purchases for the repurchase re
         ->where('steps.0.horas', 48)->where('steps.0.idioma', 'es')->where('steps.1.horas', 0.5)->where('steps.1.plantilla', ''));
     expect(agentModules('111')['modulos'])->toHaveKey('seguimiento');
 
-    $old = now()->subDays(25)->format('d/m/Y');
+    // In the tenant's time zone, as the due date below: after 21:00 in Paraguay, UTC is already tomorrow.
+    $old = now($this->tenant->timezone)->subDays(25)->format('d/m/Y');
     $file = "Teléfono;Fecha;Monto;Detalle\n+595 991 837 183;{$old};210.000;Remeras\n595981000111;2026-01-10;;\n123;{$old};1;\n595981000222;mañana;1;\n";
     $this->post(route('repurchases.import'), ['agent_id' => $this->agent->id, 'file' => csv($file)])
         ->assertSessionHasNoErrors()->assertInertiaFlash('purchaseImport.created', 2)->assertInertiaFlash('purchaseImport.skipped', 2);

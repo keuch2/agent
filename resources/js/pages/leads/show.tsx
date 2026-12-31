@@ -205,6 +205,64 @@ export default function LeadShow({
                         aria-label="Ficha del lead"
                         className="rounded-xl border bg-card p-4 lg:order-2"
                     >
+                        {crm &&
+                            (crm.canSell ||
+                                crm.canLose ||
+                                crm.sales.length > 0) && (
+                                <div className="mb-5 border-b pb-4">
+                                    <h2 className="mb-2 font-medium">Venta</h2>
+                                    {crm.sales.length > 0 && (
+                                        <ul className="divide-y text-sm">
+                                            {crm.sales.map((sale) => (
+                                                <li
+                                                    key={sale.id}
+                                                    className="flex justify-between gap-3 py-1.5"
+                                                >
+                                                    <span className="text-muted-foreground">
+                                                        {formatDateTime(
+                                                            sale.at,
+                                                        )}
+                                                        {sale.note &&
+                                                            ` · ${sale.note}`}
+                                                    </span>
+                                                    <span className="font-medium tabular-nums">
+                                                        {money(
+                                                            sale.amount,
+                                                            sale.currency,
+                                                        )}
+                                                    </span>
+                                                </li>
+                                            ))}
+                                        </ul>
+                                    )}
+                                    {(crm.canSell || crm.canLose) && (
+                                        <div className="mt-2 flex flex-wrap gap-2">
+                                            {crm.canSell && (
+                                                <Button
+                                                    size="sm"
+                                                    onClick={() =>
+                                                        setClosing('sale')
+                                                    }
+                                                >
+                                                    <BadgeDollarSign /> Marcar
+                                                    venta
+                                                </Button>
+                                            )}
+                                            {crm.canLose && (
+                                                <Button
+                                                    size="sm"
+                                                    variant="outline"
+                                                    onClick={() =>
+                                                        setClosing('lost')
+                                                    }
+                                                >
+                                                    No se concretó
+                                                </Button>
+                                            )}
+                                        </div>
+                                    )}
+                                </div>
+                            )}
                         <h2 className="mb-3 font-medium">Etiquetas</h2>
                         <div className="mb-5">
                             {!canEdit && tags.length === 0 ? (
@@ -420,90 +478,32 @@ export default function LeadShow({
                                 }
                             />
                         </dl>
-                        {crm && (
+                        {crm && crm.history.length > 0 && (
                             <div className="mt-4 border-t pt-3">
-                                <h3 className="text-sm font-medium">Venta</h3>
-                                {crm.sales.length > 0 && (
-                                    <ul className="divide-y text-sm">
-                                        {crm.sales.map((sale) => (
-                                            <li
-                                                key={sale.id}
-                                                className="flex justify-between gap-3 py-1.5"
-                                            >
-                                                <span className="text-muted-foreground">
-                                                    {formatDateTime(sale.at)}
-                                                    {sale.note &&
-                                                        ` · ${sale.note}`}
+                                <h3 className="text-sm font-medium">
+                                    Historial de etapas
+                                </h3>
+                                <ol className="divide-y text-sm">
+                                    {crm.history.map((change) => (
+                                        <li key={change.id} className="py-1.5">
+                                            <p>
+                                                {change.from &&
+                                                change.from !== change.to
+                                                    ? `${change.from} → `
+                                                    : ''}
+                                                <span className="font-medium">
+                                                    {change.to}
                                                 </span>
-                                                <span className="font-medium tabular-nums">
-                                                    {money(
-                                                        sale.amount,
-                                                        sale.currency,
-                                                    )}
-                                                </span>
-                                            </li>
-                                        ))}
-                                    </ul>
-                                )}
-                                {(crm.canSell || crm.canLose) && (
-                                    <div className="mt-2 flex flex-wrap gap-2">
-                                        {crm.canSell && (
-                                            <Button
-                                                size="sm"
-                                                onClick={() =>
-                                                    setClosing('sale')
-                                                }
-                                            >
-                                                <BadgeDollarSign /> Marcar venta
-                                            </Button>
-                                        )}
-                                        {crm.canLose && (
-                                            <Button
-                                                size="sm"
-                                                variant="outline"
-                                                onClick={() =>
-                                                    setClosing('lost')
-                                                }
-                                            >
-                                                No se concretó
-                                            </Button>
-                                        )}
-                                    </div>
-                                )}
-                                {crm.history.length > 0 && (
-                                    <>
-                                        <h3 className="mt-4 text-sm font-medium">
-                                            Historial de etapas
-                                        </h3>
-                                        <ol className="divide-y text-sm">
-                                            {crm.history.map((change) => (
-                                                <li
-                                                    key={change.id}
-                                                    className="py-1.5"
-                                                >
-                                                    <p>
-                                                        {change.from &&
-                                                        change.from !==
-                                                            change.to
-                                                            ? `${change.from} → `
-                                                            : ''}
-                                                        <span className="font-medium">
-                                                            {change.to}
-                                                        </span>
-                                                    </p>
-                                                    <p className="text-xs text-muted-foreground">
-                                                        {formatDateTime(
-                                                            change.at,
-                                                        )}{' '}
-                                                        · {change.author}
-                                                        {change.note &&
-                                                            ` · ${change.note}`}
-                                                    </p>
-                                                </li>
-                                            ))}
-                                        </ol>
-                                    </>
-                                )}
+                                            </p>
+                                            <p className="text-xs text-muted-foreground">
+                                                {formatDateTime(change.at)} ·{' '}
+                                                {change.author}
+                                                {change.note &&
+                                                    ` · ${change.note}`}
+                                            </p>
+                                        </li>
+                                    ))}
+                                </ol>
                             </div>
                         )}
                         {profile && (
